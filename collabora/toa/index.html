@@ -4,11 +4,32 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Table of Authorities</title>
+<link rel="stylesheet" href="panel.css">
 <script src="../cool.js"></script>
 </head>
-<body style="font:14px system-ui,sans-serif;margin:8px">
-<h3>Table of Authorities</h3>
-<p>Loading&hellip;</p>
-<p><a href="dev.html" style="font-size:11px">Developer checks</a></p>
+<body>
+<div id="actions">
+  <div class="row">
+    <button id="btn-mark" disabled title="Coming soon">Mark Citation</button>
+    <button id="btn-build" disabled title="Coming soon">Build TOA</button>
+  </div>
+  <div class="row">
+    <button id="btn-hl" disabled title="Coming soon">Highlights</button>
+    <button id="btn-cats" disabled title="Coming soon">Categories</button>
+  </div>
+</div>
+<div id="cursor-row" hidden>
+  <div id="cursor-label"></div>
+  <div class="row">
+    <button id="btn-edit" disabled title="Coming soon">Edit</button>
+    <button id="btn-remove" disabled title="Coming soon">Remove this mark</button>
+  </div>
+</div>
+<div id="attention" hidden></div>
+<input id="filter" type="search" placeholder="Filter citations" autocomplete="off" autocapitalize="off" spellcheck="false">
+<div id="list" role="list"></div>
+<div id="status" role="status"></div>
+<div id="dev"><a href="dev.html">Developer checks</a></div>
+<script type="module" src="js/panel.js"></script>
 </body>
 </html>

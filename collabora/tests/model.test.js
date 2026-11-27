@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   emptyData, parseToaData, serializeToaData, newId, markIdFromBookmark,
-  allCategories, newDef, addMark, removeMark,
+  allCategories, newIdWith, newDef, addMark, removeMark,
 } from '../toa/js/model.js';
 
 const readFixture = (n) => readFileSync(new URL('./fixtures/' + n, import.meta.url), 'utf8');
@@ -58,4 +58,8 @@ test('newId is 32 lowercase hex', () => assert.match(newId(), /^[0-9a-f]{32}$/))
 test('allCategories appends custom after defaults', () => {
   const d = emptyData(); d.custom_categories = ['Treatises'];
   assert.deepEqual(allCategories(d).slice(-2), ['Other Authorities', 'Treatises']);
+});
+test('newId falls back to getRandomValues when randomUUID is unavailable', () => {
+  const fake = { getRandomValues: (a) => globalThis.crypto.getRandomValues(a) };
+  assert.match(newIdWith(fake), /^[0-9a-f]{32}$/);
 });

@@ -1,0 +1,603 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TOA Spike</title>
+<style>
+  body { font: 14px system-ui, sans-serif; margin: 8px; }
+  button { display: block; width: 100%; margin: 6px 0; padding: 10px; font-size: 15px; }
+  pre { white-space: pre-wrap; background: #f4f4f4; padding: 6px; font-size: 12px; user-select: text; }
+  .row { display: flex; gap: 6px; } .row button { margin: 6px 0; }
+</style>
+<script src="../cool.js"></script>
+</head>
+<body>
+<h3>TOA spike (throwaway) - round 2b</h3>
+<button id="t1">1. Read selected text</button>
+<button id="t2">2. Add bookmark TOA_spike_test at selection</button>
+<button id="t3">3. List TOA_ bookmarks</button>
+<button id="t4">4. Write + read TOA_DATA custom property</button>
+<button id="t5">5. Highlight style on selection</button>
+<button id="t6">6. Page number of TOA_ bookmark (stepwise)</button>
+<button id="t7">7. Tab stops: 3 labeled test lines at doc end</button>
+<button id="t8">8. Open dialog (type text, OK)</button>
+<button id="t9">9. Introspect JS-UNO (what does it expose?)</button>
+<button id="t10">10. Tab stops v2: more ways, with error details</button>
+<button id="t11">11. Tab stops v3: positional struct + new uno.Any</button>
+<button id="t12">12. Tab stops v4: uno.type.sequence, stages separated</button>
+<button id="t13">13. Page + text of EVERY TOA_ bookmark</button>
+<button id="t14">14. FINAL tab stop: init-object struct + sequence(struct) Any</button>
+<button id="t15">15. docx write: style + bookmark + 20KB TOA_DATA</button>
+<button id="t16">16. docx verify (after save/reopen)</button>
+<button id="t17">17. Toggle style highlight off/on</button>
+<button id="t18">18. JS-UNO details: compare, undo ctx, setName</button>
+<button id="t19">19. Selection across dialog</button>
+<div class="row"><button id="copy">Copy log</button><button id="clear">Clear log</button></div>
+<pre id="out">Log appears here.</pre>
+<script>
+  const out = document.getElementById('out');
+  const log = [];
+  const say = (s) => { log.push(s); out.textContent = log.slice(-80).join('\n'); };
+  const fmt = (v) => { const s = JSON.stringify(v); return s === undefined ? 'undefined (returned nothing)' : s; };
+  // Runs one remote call, logging start, result, error, or timeout.
+  const run = (label, p, ms) => {
+    say('> ' + label + ' ...');
+    const limit = ms || 10000;
+    const timeout = new Promise((_, rej) =>
+      setTimeout(() => rej(new Error('TIMED OUT after ' + limit + ' ms')), limit));
+    return Promise.race([p, timeout]).then(
+      v => say('  ' + label + ' OK: ' + fmt(v)),
+      e => say('  ' + label + ' FAILED: ' + ((e && (e.stack || e.message)) || e)));
+  };
+
+  document.getElementById('clear').onclick = () => { log.length = 0; out.textContent = 'Log cleared.'; };
+  document.getElementById('copy').onclick = () => {
+    const text = log.join('\n');
+    if (navigator.clipboard) navigator.clipboard.writeText(text).then(
+      () => say('(log copied)'), () => say('(copy blocked; long-press the log to select it)'));
+    else say('(no clipboard; long-press the log to select it)');
+  };
+
+  // Everything passed to cool.callRemote runs in the server-side JS-UNO context, so each
+  // function must be self-contained (no closures over variables from this page).
+
+  document.getElementById('t1').onclick = () => run('1 read selection',
+    cool.callRemote(function () {
+      const desktop = uno.idl.com.sun.star.frame.Desktop.create(uno.componentContext);
+      const ctrl = desktop.getCurrentFrame().getController();
+      const sel = ctrl.getSelection();
+      return { count: sel.getCount(), text: sel.getByIndex(0).getString() };
+    }));
+
+  document.getElementById('t2').onclick = () => run('2 add bookmark',
+    cool.callRemote(function () {
+      const desktop = uno.idl.com.sun.star.frame.Desktop.create(uno.componentContext);
+      const ctrl = desktop.getCurrentFrame().getController();
+      const model = ctrl.getModel();
+      const range = ctrl.getSelection().getByIndex(0);
+      const bm = model.createInstance('com.sun.star.text.Bookmark');
+      bm.setName('TOA_spike_test');
+      model.getText().insertTextContent(range, bm, true);
+      return { created: bm.getName() };
+    }));
+
+  document.getElementById('t3').onclick = () => run('3 list bookmarks',
+    cool.callRemote(function () {
+      const desktop = uno.idl.com.sun.star.frame.Desktop.create(uno.componentContext);
+      const model = desktop.getCurrentFrame().getController().getModel();
+      return Array.from(model.getBookmarks().getElementNames()).filter(n => n.indexOf('TOA_') === 0);
+    }));
+
+  document.getElementById('t4').onclick = () => run('4 custom property',
+    cool.callRemote(function () {
+      const desktop = uno.idl.com.sun.star.frame.Desktop.create(uno.componentContext);
+      const model = desktop.getCurrentFrame().getController().getModel();
+      const props = model.getDocumentProperties().getUserDefinedProperties();
+      const value = JSON.stringify({ citations: {}, spike: true });
+      try { props.addProperty('TOA_DATA', 0, value); }
+      catch (e) { props.setPropertyValue('TOA_DATA', value); }
+      return { readBack: props.getPropertyValue('TOA_DATA') };
+    }));
+
+  document.getElementById('t5').onclick = () => run('5 highlight style',
+    cool.callRemote(function () {
+      const desktop = uno.idl.com.sun.star.frame.Desktop.create(uno.componentContext);
+      const ctrl = desktop.getCurrentFrame().getController();
+      const model = ctrl.getModel();
+      const styles = model.getStyleFamilies().getByName('CharacterStyles');
+      const name = 'TOA_Spike_Mark';
+      if (!styles.hasByName(name)) {
+        styles.insertByName(name, model.createInstance('com.sun.star.style.CharacterStyle'));
+      }
+      const st = styles.getByName(name);
+      st.setPropertyValue('CharHighlight', 16776960);
+      const range = ctrl.getSelection().getByIndex(0);
+      range.setPropertyValue('CharStyleName', name);
+      return { style: name, highlight: st.getPropertyValue('CharHighlight'),
+               applied: range.getPropertyValue('CharStyleName') };
+    }));
+
+  // Button 6 runs in small steps so a hang or a silent return shows exactly where it happens.
+  document.getElementById('t6').onclick = async () => {
+    await run('6a find TOA_ bookmark', cool.callRemote(function () {
+      const desktop = uno.idl.com.sun.star.frame.Desktop.create(uno.componentContext);
+      const model = desktop.getCurrentFrame().getController().getModel();
+      return Array.from(model.getBookmarks().getElementNames()).filter(n => n.indexOf('TOA_') === 0);
+    }));
+    await run('6b gotoRange to bookmark start', cool.callRemote(function () {
+      const desktop = uno.idl.com.sun.star.frame.Desktop.create(uno.componentContext);
+      const ctrl = desktop.getCurrentFrame().getController();
+      const model = ctrl.getModel();
+      const names = Array.from(model.getBookmarks().getElementNames()).filter(n => n.indexOf('TOA_') === 0);
+      const anchor = model.getBookmarks().getByName(names[names.length - 1]).getAnchor();
+      ctrl.getViewCursor().gotoRange(anchor.getStart(), false);
+      return { movedTo: names[names.length - 1] };
+    }));
+    await run('6c getPage', cool.callRemote(function () {
+      const desktop = uno.idl.com.sun.star.frame.Desktop.create(uno.componentContext);
+      const vc = desktop.getCurrentFrame().getController().getViewCursor();
+      return { typeofGetPage: typeof vc.getPage, page: vc.getPage() };
+    }));
+    await run('6d page-related props on view cursor', cool.callRemote(function () {
+      const desktop = uno.idl.com.sun.star.frame.Desktop.create(uno.componentContext);
+      const vc = desktop.getCurrentFrame().getController().getViewCursor();
+      const info = vc.getPropertySetInfo().getProperties();
+      return Array.from(info).map(p => p.Name).filter(n => /page/i.test(n));
+    }));
+  };
+
+  // Button 7: one labeled paragraph per tab-stop strategy, so the result is visible in the doc.
+  document.getElementById('t7').onclick = () => run('7 tab stops', cool.callRemote(function () {
+    const desktop = uno.idl.com.sun.star.frame.Desktop.create(uno.componentContext);
+    const model = desktop.getCurrentFrame().getController().getModel();
+    const text = model.getText();
+    const align = () => { try { return uno.idl.com.sun.star.style.TabAlign.RIGHT; }
+                          catch (e) { return 'RIGHT'; } };
+    const strategies = [
+      ['A plain object, fill dot-char', () =>
+        ({ Position: 16000, Alignment: align(), DecimalChar: '.', FillChar: '.' })],
+      ['A2 plain object, fill 46', () =>
+        ({ Position: 16000, Alignment: align(), DecimalChar: 46, FillChar: 46 })],
+      ['B struct constructor', () => {
+        const ts = new uno.idl.com.sun.star.style.TabStop();
+        ts.Position = 16000; ts.Alignment = align(); ts.DecimalChar = '.'; ts.FillChar = '.';
+        return ts;
+      }]
+    ];
+    const results = [];
+    for (const [label, build] of strategies) {
+      const cur = text.createTextCursor();
+      cur.gotoEnd(false);
+      text.insertControlCharacter(cur, 0, false); // PARAGRAPH_BREAK
+      text.insertString(cur, 'TAB ' + label + '\t12', false);
+      try {
+        cur.setPropertyValue('ParaTabStops', [build()]);
+        const rb = cur.getPropertyValue('ParaTabStops');
+        const f = rb.length ? rb[0] : null;
+        results.push({ strategy: label, length: rb.length,
+          position: f && f.Position, fill: f && f.FillChar, align: f && String(f.Alignment) });
+      } catch (e) { results.push({ strategy: label, error: String(e) }); }
+    }
+    return results;
+  }), 15000);
+
+  // Button 9: dump what the server-side JS-UNO layer exposes, so struct handling can be chosen
+  // from facts instead of guesses.
+  document.getElementById('t9').onclick = () => run('9 introspect', cool.callRemote(function () {
+    const names = (o) => { try { return Object.getOwnPropertyNames(o); } catch (e) { return 'n/a'; } };
+    const out = {};
+    out.uno = names(uno);
+    const style = uno.idl.com.sun.star.style;
+    out.TabStopType = typeof style.TabStop;
+    out.TabStopOwn = names(style.TabStop);
+    try { out.TabStopProto = names(Object.getPrototypeOf(style.TabStop)); } catch (e) { out.TabStopProto = 'n/a'; }
+    try { out.TabStopPrototype = names(style.TabStop.prototype); } catch (e) { out.TabStopPrototype = 'n/a'; }
+    out.TabAlignOwn = names(style.TabAlign);
+    out.helpers = {
+      Any: typeof uno.Any, Sequence: typeof uno.Sequence, sequence: typeof uno.sequence,
+      Struct: typeof uno.Struct, struct: typeof uno.struct, createStruct: typeof uno.createStruct
+    };
+    return out;
+  }), 15000);
+
+  // Button 10: more ways to build a tab stop, each on its own labeled paragraph, with real
+  // error details (button 7's "[object Object]" hid the cause).
+  document.getElementById('t10').onclick = () => run('10 tab stops v2', cool.callRemote(function () {
+    const desktop = uno.idl.com.sun.star.frame.Desktop.create(uno.componentContext);
+    const model = desktop.getCurrentFrame().getController().getModel();
+    const text = model.getText();
+    const TS = uno.idl.com.sun.star.style.TabStop;
+    const errStr = (e) => {
+      try {
+        return JSON.stringify({ name: e && e.name, message: e && e.message, str: String(e),
+          keys: e && Object.getOwnPropertyNames(e) });
+      } catch (x) { return 'unprintable error'; }
+    };
+    const align = () => { try { return uno.idl.com.sun.star.style.TabAlign.RIGHT; }
+                          catch (e) { return 'RIGHT'; } };
+    const init = () => ({ Position: 16000, Alignment: align(), DecimalChar: '.', FillChar: '.' });
+    const tries = [
+      ['call without new', () => [TS()]],
+      ['new with init object', () => [new TS(init())]],
+      ['create(init)', () => [TS.create(init())]],
+      ['new, then assign fields', () => {
+        const t = new TS();
+        t.Position = 16000; t.Alignment = align(); t.FillChar = '.'; t.DecimalChar = '.';
+        return [t];
+      }],
+      ['uno.Any wrapper', () => uno.Any('[]com.sun.star.style.TabStop', [init()])]
+    ];
+    const results = [];
+    for (const [label, build] of tries) {
+      const cur = text.createTextCursor();
+      cur.gotoEnd(false);
+      text.insertControlCharacter(cur, 0, false);
+      text.insertString(cur, 'TAB10 ' + label + '\t12', false);
+      try {
+        cur.setPropertyValue('ParaTabStops', build());
+        const rb = cur.getPropertyValue('ParaTabStops');
+        const f = rb.length ? rb[0] : null;
+        results.push({ strategy: label, length: rb.length,
+          position: f && f.Position, fill: f && f.FillChar });
+      } catch (e) { results.push({ strategy: label, error: errStr(e) }); }
+    }
+    return results;
+  }), 20000);
+
+  // Button 11: struct built with positional constructor args, sequence wrapped in `new uno.Any`.
+  document.getElementById('t11').onclick = () => run('11 tab stops v3', cool.callRemote(function () {
+    const desktop = uno.idl.com.sun.star.frame.Desktop.create(uno.componentContext);
+    const model = desktop.getCurrentFrame().getController().getModel();
+    const text = model.getText();
+    const style = uno.idl.com.sun.star.style;
+    const TS = style.TabStop;
+    const names = (o) => { try { return Object.getOwnPropertyNames(o); } catch (e) { return 'n/a'; } };
+    const errStr = (e) => {
+      try {
+        const o = { name: e && e.name, message: e && e.message, str: String(e) };
+        if (e && e.Message !== undefined) o.Message = e.Message;
+        if (e && e.ArgumentPosition !== undefined) o.ArgumentPosition = e.ArgumentPosition;
+        return JSON.stringify(o);
+      } catch (x) { return 'unprintable error'; }
+    };
+    const info = {};
+    try { info.unoType = { typeofType: typeof uno.type, own: names(uno.type) }; } catch (e) { info.unoType = errStr(e); }
+    try { info.AnyOwn = names(uno.Any); info.AnyProto = names(uno.Any.prototype); } catch (e) { info.Any = errStr(e); }
+    const R = style.TabAlign.RIGHT;
+    info.alignTypeof = typeof R;
+    // uno.type may or may not need `new`; try both.
+    const mkType = (s) => { try { return uno.type(s); } catch (e) { return new uno.type(s); } };
+    const builders = [
+      ['positional, char strings', () => new TS(16000, R, '.', '.')],
+      ['positional, char codes', () => new TS(16000, R, 46, 46)]
+    ];
+    const wrappers = [
+      ['plain array', (ts) => [ts]],
+      ['new Any(type string, [ts])', (ts) => new uno.Any('[]com.sun.star.style.TabStop', [ts])],
+      ['new Any(uno.type(..), [ts])', (ts) => new uno.Any(mkType('[]com.sun.star.style.TabStop'), [ts])]
+    ];
+    const results = [];
+    for (const [bl, build] of builders) {
+      for (const [wl, wrap] of wrappers) {
+        const label = bl + ' + ' + wl;
+        const cur = text.createTextCursor();
+        cur.gotoEnd(false);
+        text.insertControlCharacter(cur, 0, false);
+        text.insertString(cur, 'TAB11 ' + label + '\t12', false);
+        try {
+          cur.setPropertyValue('ParaTabStops', wrap(build()));
+          const rb = cur.getPropertyValue('ParaTabStops');
+          const f = rb.length ? rb[0] : null;
+          results.push({ strategy: label, WORKED: true, length: rb.length,
+            position: f && f.Position, fill: f && f.FillChar, align: f && String(f.Alignment) });
+        } catch (e) { results.push({ strategy: label, error: errStr(e) }); }
+      }
+    }
+    return { info: info, results: results };
+  }), 25000);
+
+  // Button 12: separate (1) building the struct, (2) building a sequence type with uno.type,
+  // (3) wrapping with `new uno.Any`, (4) assigning ParaTabStops, so each failure is attributable.
+  document.getElementById('t12').onclick = () => run('12 tab stops v4', cool.callRemote(function () {
+    const desktop = uno.idl.com.sun.star.frame.Desktop.create(uno.componentContext);
+    const model = desktop.getCurrentFrame().getController().getModel();
+    const text = model.getText();
+    const style = uno.idl.com.sun.star.style;
+    const TS = style.TabStop;
+    const R = style.TabAlign.RIGHT;
+    const T = uno.type;
+    const names = (o) => { try { return Object.getOwnPropertyNames(o); } catch (e) { return 'n/a'; } };
+    const errStr = (e) => {
+      try {
+        const o = { name: e && e.name, message: e && e.message, str: String(e) };
+        if (e && e.Message !== undefined) o.Message = e.Message;
+        if (e && e.ArgumentPosition !== undefined) o.ArgumentPosition = e.ArgumentPosition;
+        return JSON.stringify(o);
+      } catch (x) { return 'unprintable error'; }
+    };
+    const info = { typeMembers: {} };
+    for (const k of names(T)) { try { info.typeMembers[k] = typeof T[k]; } catch (e) { info.typeMembers[k] = 'err'; } }
+
+    // Stage 1: which struct constructor shape works? (no document change)
+    const shapes = [
+      ['16000,R,".","."', () => new TS(16000, R, '.', '.')],
+      ['16000,R,46,46', () => new TS(16000, R, 46, 46)],
+      ['init object', () => new TS({ Position: 16000, Alignment: R, DecimalChar: '.', FillChar: '.' })],
+      ['16000 only', () => new TS(16000)]
+    ];
+    const stage1 = [];
+    let ts = null;
+    for (const [label, mk] of shapes) {
+      try {
+        const v = mk();
+        stage1.push({ shape: label, ok: true, Position: v.Position, FillChar: String(v.FillChar) });
+        if (!ts) ts = v;
+      } catch (e) { stage1.push({ shape: label, ok: false, error: errStr(e) }); }
+    }
+    if (!ts) return { info: info, stage1: stage1, note: 'no struct shape worked' };
+
+    // Stages 2-4: sequence type candidates, Any wrapper, assignment (one labeled paragraph each)
+    const cands = [
+      ['sequence(TS)', () => T.sequence(TS)],
+      ['new sequence(TS)', () => new T.sequence(TS)],
+      ['sequence(name string)', () => T.sequence('com.sun.star.style.TabStop')],
+      ['sequence(struct(TS))', () => T.sequence(T.struct(TS))],
+      ['sequence(struct(name))', () => T.sequence(T.struct('com.sun.star.style.TabStop'))]
+    ];
+    const results = [];
+    for (const [label, mkType] of cands) {
+      const rec = { candidate: label };
+      let t = null;
+      try { t = mkType(); rec.typeBuilt = typeof t; } catch (e) { rec.typeError = errStr(e); results.push(rec); continue; }
+      let any = null;
+      try { any = new uno.Any(t, [ts]); rec.anyBuilt = true; } catch (e) { rec.anyError = errStr(e); results.push(rec); continue; }
+      const cur = text.createTextCursor();
+      cur.gotoEnd(false);
+      text.insertControlCharacter(cur, 0, false);
+      text.insertString(cur, 'TAB12 ' + label + '\t12', false);
+      try {
+        cur.setPropertyValue('ParaTabStops', any);
+        const rb = cur.getPropertyValue('ParaTabStops');
+        const f = rb.length ? rb[0] : null;
+        rec.WORKED = true; rec.length = rb.length; rec.position = f && f.Position; rec.fill = f && String(f.FillChar);
+      } catch (e) { rec.assignError = errStr(e); }
+      results.push(rec);
+    }
+    return { info: info, stage1: stage1, results: results };
+  }), 30000);
+
+  // Button 13: page of every TOA_ bookmark plus its text, so each can be checked by eye.
+  // Uses the desktop lesson: after gotoRange(start), goRight(1) and take the higher page if it
+  // increased (anchor sitting on a page boundary). Restores the user's cursor afterwards.
+  document.getElementById('t13').onclick = () => run('13 bookmark pages', cool.callRemote(function () {
+    const desktop = uno.idl.com.sun.star.frame.Desktop.create(uno.componentContext);
+    const ctrl = desktop.getCurrentFrame().getController();
+    const model = ctrl.getModel();
+    const vc = ctrl.getViewCursor();
+    const saved = model.getText().createTextCursorByRange(vc.getStart());
+    const bms = model.getBookmarks();
+    const out = [];
+    for (const name of Array.from(bms.getElementNames())) {
+      if (name.indexOf('TOA_') !== 0) continue;
+      const anchor = bms.getByName(name).getAnchor();
+      vc.gotoRange(anchor.getStart(), false);
+      const p1 = vc.getPage();
+      let p2 = p1;
+      try { vc.goRight(1, false); p2 = vc.getPage(); } catch (e) { /* end of document */ }
+      out.push({ name: name, text: anchor.getString().slice(0, 40), page: Math.max(p1, p2),
+                 rawPage: p1, boundary: p2 > p1 });
+    }
+    vc.gotoRange(saved, false);
+    return out;
+  }));
+
+  // Button 14: the combination that should work, learned from button 12:
+  //   struct  = new TabStop({ ...fields })              (positional args are silently ignored)
+  //   value   = new uno.Any(uno.type.sequence(uno.type.struct(TabStop)), [struct])
+  document.getElementById('t14').onclick = () => run('14 final tab stop', cool.callRemote(function () {
+    const desktop = uno.idl.com.sun.star.frame.Desktop.create(uno.componentContext);
+    const model = desktop.getCurrentFrame().getController().getModel();
+    const text = model.getText();
+    const style = uno.idl.com.sun.star.style;
+    const TS = style.TabStop;
+    const ts = new TS({ Position: 16000, Alignment: style.TabAlign.RIGHT,
+                        DecimalChar: '.', FillChar: '.' });
+    const value = new uno.Any(uno.type.sequence(uno.type.struct(TS)), [ts]);
+    const cur = text.createTextCursor();
+    cur.gotoEnd(false);
+    text.insertControlCharacter(cur, 0, false);
+    text.insertString(cur, 'TAB14 Brown v. Board of Education, 347 U.S. 483 (1954)\t12', false);
+    cur.setPropertyValue('ParaTabStops', value);
+    const rb = cur.getPropertyValue('ParaTabStops');
+    return Array.from(rb).map(f => ({ position: f.Position, fill: String(f.FillChar),
+                          align: String(f.Alignment) }));
+  }));
+
+
+  // ---- Task 1 probes (buttons 15-19): .docx survival and JS-UNO details ----
+  // 15: style + bookmark + 20KB TOA_DATA. The JSON generator is duplicated inside 15 and 16
+  // because remote functions must be self-contained.
+  document.getElementById('t15').onclick = () => run('15 docx write', cool.callRemote(function () {
+    const desktop = uno.idl.com.sun.star.frame.Desktop.create(uno.componentContext);
+    const ctrl = desktop.getCurrentFrame().getController();
+    const model = ctrl.getModel();
+    const gen = () => {
+      const cits = {};
+      const cats = ['Cases', 'Statutes', 'Rules'];
+      for (let i = 0; i < 150; i++) {
+        const id = i === 0 ? '0123456789abcdef0123456789abcdef'
+                           : ('c' + String(i).padStart(3, '0')).padEnd(32, 'a');
+        cits[id] = {
+          long_form: 'Case ' + i + ' v. \u201cRespondent\u201d Holdings, ' + (100 + i) + ' U.S. ' + (200 + i) +
+                     ', \u00a7 ' + i + '(a) (\u2018quoted\u2019 holding; see also Statutory Note ' + i +
+                     ' on the construction of \u00a7 ' + i + ' and related provisions) (2001)',
+          short_form: 'Case ' + i + ' v. Respondent',
+          category: cats[i % 3]
+        };
+      }
+      return JSON.stringify({ version: 2, citations: cits, custom_categories: [],
+                              highlights_on: true, passim_threshold: 5 });
+    };
+    const STYLE = 'TOA Citation Mark';
+    const BM = 'TOA_0123456789abcdef0123456789abcdef';
+    const res = {};
+    const styles = model.getStyleFamilies().getByName('CharacterStyles');
+    res.styleExistedBefore = styles.hasByName(STYLE);
+    if (!res.styleExistedBefore) {
+      styles.insertByName(STYLE, model.createInstance('com.sun.star.style.CharacterStyle'));
+      styles.getByName(STYLE).setPropertyValue('CharHighlight', 11393254);
+    }
+    const range = ctrl.getSelection().getByIndex(0);
+    res.selectionText = range.getString();
+    range.setPropertyValue('CharStyleName', STYLE);
+    res.appliedStyle = range.getPropertyValue('CharStyleName');
+    const bms = model.getBookmarks();
+    res.bookmarkExistedBefore = bms.hasByName(BM);
+    if (!res.bookmarkExistedBefore) {
+      const bm = model.createInstance('com.sun.star.text.Bookmark');
+      bm.setName(BM);
+      model.getText().insertTextContent(range, bm, true);
+      res.bookmarkCreatedAs = bm.getName();
+    }
+    const json = gen();
+    res.jsonLengthGenerated = json.length;
+    const props = model.getDocumentProperties().getUserDefinedProperties();
+    try { props.addProperty('TOA_DATA', 0, json); }
+    catch (e) { props.setPropertyValue('TOA_DATA', json); }
+    res.dataLengthReadBack = props.getPropertyValue('TOA_DATA').length;
+    return res;
+  }), 20000);
+
+  // 16: verify after save + reopen. Expected JSON is regenerated deterministically.
+  document.getElementById('t16').onclick = () => run('16 docx verify', cool.callRemote(function () {
+    const desktop = uno.idl.com.sun.star.frame.Desktop.create(uno.componentContext);
+    const model = desktop.getCurrentFrame().getController().getModel();
+    const gen = () => {
+      const cits = {};
+      const cats = ['Cases', 'Statutes', 'Rules'];
+      for (let i = 0; i < 150; i++) {
+        const id = i === 0 ? '0123456789abcdef0123456789abcdef'
+                           : ('c' + String(i).padStart(3, '0')).padEnd(32, 'a');
+        cits[id] = {
+          long_form: 'Case ' + i + ' v. \u201cRespondent\u201d Holdings, ' + (100 + i) + ' U.S. ' + (200 + i) +
+                     ', \u00a7 ' + i + '(a) (\u2018quoted\u2019 holding; see also Statutory Note ' + i +
+                     ' on the construction of \u00a7 ' + i + ' and related provisions) (2001)',
+          short_form: 'Case ' + i + ' v. Respondent',
+          category: cats[i % 3]
+        };
+      }
+      return JSON.stringify({ version: 2, citations: cits, custom_categories: [],
+                              highlights_on: true, passim_threshold: 5 });
+    };
+    const STYLE = 'TOA Citation Mark';
+    const res = {};
+    try {
+      const props = model.getDocumentProperties().getUserDefinedProperties();
+      const data = String(props.getPropertyValue('TOA_DATA'));
+      res.dataLength = data.length;
+      try { JSON.parse(data); res.dataParses = true; } catch (e) { res.dataParses = false; }
+      res.dataEqualsExpected = (data === gen());
+    } catch (e) { res.dataError = (e && (e.Message || e.message)) || String(e); }
+    res.bookmarkNames = Array.from(model.getBookmarks().getElementNames()).filter(n => n.indexOf('TOA_') === 0);
+    const styles = model.getStyleFamilies().getByName('CharacterStyles');
+    res.styleExists = styles.hasByName(STYLE);
+    if (res.styleExists) {
+      const st = styles.getByName(STYLE);
+      res.charHighlight = st.getPropertyValue('CharHighlight');
+      res.charBackColor = st.getPropertyValue('CharBackColor');
+    }
+    return res;
+  }));
+
+  // 17: toggle the style highlight off (-1) and on (11393254), reading back each time.
+  document.getElementById('t17').onclick = () => run('17 toggle style', cool.callRemote(function () {
+    const desktop = uno.idl.com.sun.star.frame.Desktop.create(uno.componentContext);
+    const model = desktop.getCurrentFrame().getController().getModel();
+    const st = model.getStyleFamilies().getByName('CharacterStyles').getByName('TOA Citation Mark');
+    st.setPropertyValue('CharHighlight', -1);
+    const off = st.getPropertyValue('CharHighlight');
+    st.setPropertyValue('CharHighlight', 11393254);
+    const on = st.getPropertyValue('CharHighlight');
+    return { afterOff: off, afterOn: on };
+  }));
+
+  // 18: (a) range compare sign convention, (b) undo context, (c) bookmark setName.
+  // (b) leaves the word " PROBE18" at the end of the document; (c) uses a temporary
+  // bookmark at the end of the document so real citations are untouched.
+  document.getElementById('t18').onclick = async () => {
+    await run('18a compare (cursor must be inside marked text)', cool.callRemote(function () {
+      const desktop = uno.idl.com.sun.star.frame.Desktop.create(uno.componentContext);
+      const ctrl = desktop.getCurrentFrame().getController();
+      const model = ctrl.getModel();
+      const bms = model.getBookmarks();
+      const name = 'TOA_0123456789abcdef0123456789abcdef';
+      if (!bms.hasByName(name)) return { error: 'bookmark ' + name + ' not found' };
+      const anchor = bms.getByName(name).getAnchor();
+      const vc = ctrl.getViewCursor();
+      const text = model.getText();
+      return { anchorText: anchor.getString().slice(0, 40), cursorText: vc.getString().slice(0, 40),
+               compareRegionStarts: text.compareRegionStarts(anchor, vc),
+               compareRegionEnds: text.compareRegionEnds(anchor, vc) };
+    }));
+    await run('18b undo context', cool.callRemote(function () {
+      const desktop = uno.idl.com.sun.star.frame.Desktop.create(uno.componentContext);
+      const model = desktop.getCurrentFrame().getController().getModel();
+      const res = { hasGetUndoManager: typeof model.getUndoManager };
+      try {
+        const um = model.getUndoManager();
+        res.undoManagerExists = !!um;
+        um.enterUndoContext('probe');
+        const cur = model.getText().createTextCursor();
+        cur.gotoEnd(false);
+        model.getText().insertString(cur, ' PROBE18', false);
+        um.leaveUndoContext();
+        res.entered = true;
+        try { res.undoPossible = um.isUndoPossible(); } catch (e) { res.undoPossibleErr = String((e && e.Message) || e); }
+        try { res.currentUndoTitle = um.getCurrentUndoActionTitle(); } catch (e) { res.titleErr = String((e && e.Message) || e); }
+      } catch (e) { res.error = (e && (e.Message || e.message)) || String(e); }
+      return res;
+    }));
+    await run('18c setName on existing bookmark', cool.callRemote(function () {
+      const desktop = uno.idl.com.sun.star.frame.Desktop.create(uno.componentContext);
+      const model = desktop.getCurrentFrame().getController().getModel();
+      const bms = model.getBookmarks();
+      const list = () => Array.from(bms.getElementNames()).filter(n => n.indexOf('TOA_') === 0);
+      const res = { before: list() };
+      let bm = null;
+      try {
+        bm = model.createInstance('com.sun.star.text.Bookmark');
+        bm.setName('TOA_probe18tmp');
+        const cur = model.getText().createTextCursor();
+        cur.gotoEnd(false);
+        model.getText().insertTextContent(cur, bm, false);
+        res.withTemp = list();
+        bm.setName('TOA_ffffffffffffffffffffffffffffffff');
+        res.afterSetName = list();
+        res.nameReadBack = bm.getName();
+      } catch (e) { res.error = (e && (e.Message || e.message)) || String(e); }
+      try { if (bm) { bm.dispose(); res.afterCleanup = list(); } }
+      catch (e) { res.cleanupError = String((e && e.Message) || e); }
+      return res;
+    }));
+  };
+
+  // 19: does the selection survive opening a dialog? Reads it before and after.
+  document.getElementById('t19').onclick = async () => {
+    const readSel = () => cool.callRemote(function () {
+      const desktop = uno.idl.com.sun.star.frame.Desktop.create(uno.componentContext);
+      const sel = desktop.getCurrentFrame().getController().getSelection();
+      return { count: sel.getCount(), text: sel.getByIndex(0).getString() };
+    });
+    let before = null, after = null;
+    await run('19a selection before dialog', readSel().then(v => { before = v; return v; }));
+    await run('19b dialog', cool.dialog.open({ url: 'dialog.html', title: 'Selection probe', width: 360, height: 220 }), 120000);
+    await run('19c selection after dialog', readSel().then(v => { after = v; return v; }));
+    say('  19 selectionSurvived: ' + (before && after && before.text === after.text && before.text !== ''));
+  };
+
+  document.getElementById('t8').onclick = () => run('8 dialog',
+    cool.dialog.open({ url: 'dialog.html', title: 'Spike dialog', width: 360, height: 220 }), 120000);
+</script>
+</body>
+</html>

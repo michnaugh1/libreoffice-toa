@@ -1,0 +1,7 @@
+{
+  "manifestVersion": "0.1",
+  "name": "TOA Spike (throwaway)",
+  "entry": "index.html",
+  "icon": "icon.png",
+  "supports": ["text"]
+}

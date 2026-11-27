@@ -6,7 +6,7 @@ import { debounce, parseErrorStatus, truncate } from './panel-util.js';
 import { renderList, renderAttention, renderCursor } from './panel-view.js';
 
 export const state = { data: null, parseError: null, classified: null, readState: null };
-const ui = { filter: '', openCats: new Set(), openDefs: new Set(), wantPages: false, catsInit: false };
+const ui = { filter: '', openCats: new Set(), openDefs: new Set(), catsInit: false };
 const $ = (id) => document.getElementById(id);
 
 export const canWrite = () => state.data !== null && !state.parseError;
@@ -65,7 +65,7 @@ function mergePages(rs, withPages) {
 }
 
 let seq = 0;
-export async function refresh({ withPages = ui.wantPages } = {}) {
+export async function refresh({ withPages = false } = {}) {
   const mine = ++seq;
   let rs;
   try {
@@ -94,7 +94,7 @@ const handlers = {
     if (ui.openDefs.has(defId)) { ui.openDefs.delete(defId); render(); return; }
     ui.openDefs.add(defId);
     render();
-    if (!ui.wantPages) { ui.wantPages = true; refresh({ withPages: true }); }
+    refresh({ withPages: true }); // re-fetch on every expand so pages are fresh
   },
   async jump(name) {
     try {
@@ -108,7 +108,7 @@ const handlers = {
 
 function init() {
   $('filter').addEventListener('input', (e) => { ui.filter = e.target.value; if (state.data) render(); });
-  const quiet = debounce(() => refresh(), 1500);
+  const quiet = debounce(() => refresh({ withPages: false }), 1500);
   try {
     window.cool.document.onModified = quiet;
   } catch (e) { /* listeners are best-effort */ }

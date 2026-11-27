@@ -1,9 +1,13 @@
 // Open extension dialogs and pass them input via sessionStorage (same origin).
 const KEY = 'toa-dialog-input';
 
-export function openDialog(name, input, { title, width, height } = {}) {
-  sessionStorage.setItem(KEY, JSON.stringify(input ?? {}));
-  return window.cool.dialog.open({ url: `dialogs/${name}.html`, title, width, height });
+export async function openDialog(name, input, { title, width, height } = {}) {
+  try { sessionStorage.setItem(KEY, JSON.stringify(input ?? {})); } catch (e) { /* dialog falls back to {} */ }
+  try {
+    return await window.cool.dialog.open({ url: `dialogs/${name}.html`, title, width, height });
+  } finally {
+    try { sessionStorage.removeItem(KEY); } catch (e) { /* ignore */ }
+  }
 }
 
 export function takeDialogInput() {

@@ -297,8 +297,17 @@ function remoteInsertTable(C, paragraphs) {
       cursor.setPropertyValue('ParaTabStops', kind === 'entry' ? dotTab() : noTabs());
       if (kind === 'entry') {
         const rb = Array.from(cursor.getPropertyValue('ParaTabStops'));
-        if (rb.length !== 1 || rb[0].Position !== width - 100 || String(rb[0].FillChar) !== '.') {
-          throw new Error('tab stops not applied');
+        // LibreOffice stores tab positions in twips, so the readback is rounded.
+        const al = rb.length ? rb[0].Alignment : null;
+        const alOk = al !== null && (String(al).indexOf('RIGHT') >= 0 ||
+          (al && al.value === 'RIGHT') || al === 2);
+        if (rb.length !== 1 || Math.abs(rb[0].Position - (width - 100)) > 5 ||
+            String(rb[0].FillChar) !== '.' || !alOk) {
+          const r0 = rb[0] || {};
+          throw new Error('tab stops not applied (readback: count=' + rb.length +
+            ', Position=' + r0.Position + ' want ' + (width - 100) +
+            ', FillChar=' + JSON.stringify(String(r0.FillChar)) +
+            ', Alignment=' + String(r0.Alignment) + ')');
         }
       }
       best(cursor, 'ParaLeftMargin', 0);

@@ -47,15 +47,20 @@
   };
   const $ = (id) => document.getElementById(id);
   const nm = () => $('name').value.trim();
-  $('b1').onclick = () => run('readState', () => ops.readState({ withPages: false }));
-  $('b2').onclick = () => run('readState+pages', () => ops.readState({ withPages: true }));
+  const autofill = (st) => {
+    const first = st && st.bookmarks && st.bookmarks[0] && st.bookmarks[0].name;
+    if (first) { $('name').value = first; $('newname').value = first + '_x'; }
+    return st;
+  };
+  $('b1').onclick = () => run('readState', () => ops.readState({ withPages: false }).then(autofill));
+  $('b2').onclick = () => run('readState+pages', () => ops.readState({ withPages: true }).then(autofill));
   $('b3').onclick = () => run('markSelection', () => ops.markSelection(nm()));
   $('b4').onclick = () => run('writeData', () => ops.writeData(JSON.stringify({ version: 2, devProbe: Date.now() })));
   $('b5').onclick = () => run('removeMarkBookmark', () => ops.removeMarkBookmark(nm()));
   $('b6').onclick = () => run('renameBookmark', () => ops.renameBookmark(nm(), $('newname').value.trim()));
   $('b7').onclick = () => run('setHighlight(false)', () => ops.setHighlight(false));
   $('b8').onclick = () => run('setHighlight(true)', () => ops.setHighlight(true));
-  $('b9').onclick = () => run('jumpToMark', () => ops.jumpToMark(nm()));
+  $('b9').onclick = () => run('jumpToMark ' + JSON.stringify(nm()), () => ops.jumpToMark(nm()));
   $('b10').onclick = () => run('insertTable', () => ops.insertTable([
     { kind: 'title', text: 'TABLE OF AUTHORITIES' },
     { kind: 'blank', text: '' },
@@ -103,7 +108,16 @@
     return done;
   }
   $('seed').onclick = () => {
-    if (!confirm('This REPLACES TOA_DATA and marks 24 words in this document. Test documents only. Continue?')) return;
+    const btn = $('seed');
+    if (!btn.dataset.armed) { // two-tap confirm: dialogs like confirm() are blocked in the sandboxed iframe
+      const label = btn.textContent;
+      btn.dataset.armed = '1';
+      btn.textContent = 'Tap again to REPLACE TOA_DATA';
+      setTimeout(() => { delete btn.dataset.armed; btn.textContent = label; }, 5000);
+      return;
+    }
+    delete btn.dataset.armed;
+    btn.textContent = 'Seed 24 test citations (REPLACES TOA_DATA \u2014 test docs only)';
     run('seed 24 citations', async () => {
       const data = emptyData();
       data.custom_categories = ['Treatises'];

@@ -42,3 +42,11 @@ button:disabled { color: #999; background: #f7f7f7; border-color: #ddd; }
 .def-edit { flex: none; width: 48px; min-height: 44px; padding: 0; border: 0; border-left: 1px solid #eee;
             border-radius: 0; background: #fff; font-size: 18px; }
 .def-edit:active { background: #e6eefb; }
+
+.mark-row { display: flex; border-bottom: 1px solid #eee; }
+.mark-row .mark { flex: 1; min-width: 0; border-bottom: 0; }
+.mark-remove { flex: none; width: 48px; min-height: 44px; padding: 0; border: 0; border-left: 1px solid #eee;
+               border-radius: 0; background: #fff; font-size: 18px; }
+.mark-remove:active { background: #e6eefb; }
+#hint { width: 100%; margin-top: 6px; min-height: 44px; background: #fff4d6; border-color: #e0c060; text-align: left; padding: 6px 10px; }
+#hint[hidden] { display: none; }

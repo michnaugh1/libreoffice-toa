@@ -55,3 +55,34 @@ test('validateMarkResult', () => {
   assert.equal(validateMarkResult({ ...ok, category: '' }), false);
   assert.equal(validateMarkResult({ ...ok, long_form: 5 }), false);
 });
+
+import { otherMarksCount, removeMessage, hintVisible, toggleLabel, WORD_SAVE_HINT } from '../toa/js/panel-util.js';
+
+test('otherMarksCount counts linked marks of the def minus this one', () => {
+  const linked = [{ name: 'TOA_a', defId: 'd1' }, { name: 'TOA_b', defId: 'd1' }, { name: 'TOA_c', defId: 'd2' }];
+  assert.equal(otherMarksCount(linked, 'd1', 'TOA_a'), 1);
+  assert.equal(otherMarksCount(linked, 'd2', 'TOA_c'), 0);
+  assert.equal(otherMarksCount([], 'd1', 'TOA_a'), 0);
+});
+
+test('removeMessage wording and singular/plural', () => {
+  const base = 'Remove the citation mark for:\n\nBrown v. Board\n\nThe text will remain in the document; only the mark will be removed.';
+  assert.equal(removeMessage('Brown v. Board', 0), base);
+  assert.equal(removeMessage('Brown v. Board', 1), base + '\n\n(1 other mark of this citation will remain.)');
+  assert.equal(removeMessage('Brown v. Board', 3), base + '\n\n(3 other marks of this citation will remain.)');
+});
+
+test('hintVisible only when data says on but style is off', () => {
+  assert.equal(hintVisible({ highlights_on: true }, false), true);
+  assert.equal(hintVisible({ highlights_on: true }, true), false);
+  assert.equal(hintVisible({ highlights_on: true }, null), false);
+  assert.equal(hintVisible({ highlights_on: false }, false), false);
+  assert.equal(hintVisible(null, false), false);
+  assert.equal(WORD_SAVE_HINT, 'Highlights were cleared by a Word save. Tap to restore.');
+});
+
+test('toggleLabel', () => {
+  assert.equal(toggleLabel(true), 'Highlights: On');
+  assert.equal(toggleLabel(false), 'Highlights: Off');
+  assert.equal(toggleLabel(null), 'Highlights');
+});

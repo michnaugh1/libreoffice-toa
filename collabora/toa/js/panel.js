@@ -1,9 +1,9 @@
 // Persistent TOA panel: state, refresh cycle, wiring. Later tasks add command handlers here.
-import { readState, jumpToMark, markSelection, removeMarkBookmark, writeData } from './uno-ops.js';
-import { parseToaData, serializeToaData, newId, bookmarkName, newDef, editDef, addMark, allCategories } from './model.js';
+import { readState, jumpToMark, markSelection, removeMarkBookmark, writeData, setHighlight } from './uno-ops.js';
+import { parseToaData, serializeToaData, newId, bookmarkName, newDef, editDef, addMark, removeMark, allCategories } from './model.js';
 import { openDialog } from './dialog-io.js';
 import { classifyBookmarks, driftCount, panelGroups } from './drift.js';
-import { debounce, parseErrorStatus, truncate, unwrapDialogResult, validateMarkResult } from './panel-util.js';
+import { debounce, parseErrorStatus, truncate, unwrapDialogResult, validateMarkResult, otherMarksCount, removeMessage, hintVisible, toggleLabel, WORD_SAVE_HINT } from './panel-util.js';
 import { renderList, renderAttention, renderCursor } from './panel-view.js';
 
 export const state = { data: null, parseError: null, classified: null, readState: null };
@@ -20,9 +20,17 @@ export function setStatus(text, kind = 'info') {
 
 // Buttons whose handlers arrive in later tasks; all are mutating, so gate on canWrite().
 const MUTATING = ['btn-mark', 'btn-build', 'btn-hl', 'btn-cats', 'btn-edit', 'btn-remove'];
-const WIRED = ['btn-mark', 'btn-edit']; // handlers wired so far (later tasks add the rest)
+const WIRED = ['btn-mark', 'btn-edit', 'btn-hl', 'btn-remove']; // handlers wired so far (later tasks add the rest)
 function syncButtons() {
   for (const id of MUTATING) $(id).disabled = !(WIRED.includes(id) && canWrite());
+  $('hint').disabled = !canWrite();
+}
+
+function renderHighlights() {
+  $('btn-hl').textContent = toggleLabel(state.readState ? state.readState.highlightOn : null);
+  const show = !state.parseError && hintVisible(state.data, state.readState && state.readState.highlightOn);
+  $('hint').hidden = !show;
+  $('hint').textContent = show ? WORD_SAVE_HINT : '';
 }
 
 function cursorText() {
@@ -39,6 +47,7 @@ function render() {
     $('list').replaceChildren();
     renderAttention($('attention'), 0);
     renderCursor($('cursor-row'), $('cursor-label'), '');
+    renderHighlights();
     setStatus(parseErrorStatus(state.parseError), 'error');
     syncButtons();
     return;
@@ -52,6 +61,7 @@ function render() {
   renderList($('list'), groups, filtering ? { openCats: new Set(groups.map((g) => g.category)), openDefs: new Set(groups.flatMap((g) => g.defs.map((d) => d.defId))) } : ui, handlers);
   renderAttention($('attention'), driftCount(state.classified));
   renderCursor($('cursor-row'), $('cursor-label'), cursorText());
+  renderHighlights();
   syncButtons();
 }
 
@@ -68,6 +78,7 @@ function mergePages(rs, withPages) {
 let seq = 0;
 export async function refresh({ withPages = false } = {}) {
   const mine = ++seq;
+  renderCursor($('cursor-row'), $('cursor-label'), ''); // never show a stale label while reading
   let rs;
   try {
     rs = await readState({ withPages });
@@ -103,9 +114,9 @@ async function guarded(fn) {
   try { await fn(); } catch (e) { setStatus(`Failed: ${errText(e)}`, 'error'); } finally { busy = false; }
 }
 
-async function runDialog(input, size) {
+async function runDialog(input, size, name = 'mark') {
   try {
-    return unwrapDialogResult(await openDialog('mark', input, size));
+    return unwrapDialogResult(await openDialog(name, input, size));
   } catch (e) {
     setStatus(`Could not open the dialog: ${errText(e)}`, 'error');
     return null;
@@ -177,6 +188,56 @@ async function editCitation(defId) {
   setStatus(`Updated "${res.short_form}"`);
 }
 
+async function removeCitation(markName) {
+  const f = await freshData();
+  if (f.error) { setStatus(parseErrorStatus(f.error), 'error'); return; }
+  const linked = classifyBookmarks(f.data, f.rs.bookmarks).linked;
+  const hit = linked.find((l) => l.name === markName);
+  if (!hit) { setStatus('That mark is no longer a linked citation mark.', 'error'); return; }
+  const longForm = f.data.citation_defs[hit.defId].long_form;
+  const ok = await runDialog({ title: 'Remove Citation', okLabel: 'Remove',
+    message: removeMessage(longForm, otherMarksCount(linked, hit.defId, markName)) },
+    { title: 'Remove Citation', width: 380, height: 300 }, 'confirm');
+  if (ok !== true) return;
+  const g = await freshData(); // the document may have changed while the dialog was open
+  if (g.error) { setStatus(parseErrorStatus(g.error), 'error'); return; }
+  const markId = hit.markId;
+  if (!Object.prototype.hasOwnProperty.call(g.data.citation_marks, markId)) {
+    setStatus('That mark no longer exists.', 'error'); await refresh(); return;
+  }
+  const removed = await removeMarkBookmark(markName);
+  if (!removed) { setStatus('That mark is no longer in the document.', 'error'); await refresh(); return; }
+  try {
+    removeMark(g.data, markId);
+    await writeData(serializeToaData(g.data));
+  } catch (e) {
+    await refresh();
+    setStatus(`The citation mark was removed, but the citation data couldn't be updated (${errText(e)}). Check "Needs attention".`, 'error');
+    return;
+  }
+  await refresh();
+  setStatus('Removed the citation mark.');
+}
+
+async function toggleHighlights() {
+  const f = await freshData();
+  if (f.error) { setStatus(parseErrorStatus(f.error), 'error'); return; }
+  const target = f.rs.highlightOn !== true;
+  const r = await setHighlight(target);
+  if (r === null || r === undefined) { setStatus('No citation marks in this document yet.'); return; }
+  const g = await freshData();
+  if (g.error) { setStatus(parseErrorStatus(g.error), 'error'); return; }
+  g.data.highlights_on = target;
+  await writeData(serializeToaData(g.data));
+  await refresh();
+  setStatus(target ? 'Highlights on.' : 'Highlights off.');
+}
+
+function cursorMarkNameNow() {
+  const name = state.readState && state.readState.cursorMarkName;
+  return name && cursorDefId() ? name : null;
+}
+
 function cursorDefId() {
   const name = state.readState && state.readState.cursorMarkName;
   const hit = name && state.classified && state.classified.linked.find((l) => l.name === name);
@@ -185,6 +246,7 @@ function cursorDefId() {
 
 const handlers = {
   editDef(defId) { return guarded(() => editCitation(defId)); },
+  removeMark(name) { return guarded(() => removeCitation(name)); },
   toggleCat(cat) {
     if (ui.openCats.has(cat)) ui.openCats.delete(cat); else ui.openCats.add(cat);
     render();
@@ -212,11 +274,29 @@ function init() {
     if (!id) { setStatus('Put the cursor inside a marked citation first.', 'error'); return; }
     await editCitation(id);
   });
+  $('btn-remove').onclick = () => guarded(async () => {
+    const name = cursorMarkNameNow();
+    if (!name) { setStatus('Put the cursor inside a marked citation first.', 'error'); return; }
+    await removeCitation(name);
+  });
+  $('btn-hl').onclick = () => guarded(toggleHighlights);
+  $('hint').onclick = () => guarded(toggleHighlights);
   $('filter').addEventListener('input', (e) => { ui.filter = e.target.value; if (state.data) render(); });
   const quiet = debounce(() => refresh({ withPages: false }), 1500);
   try {
     window.cool.document.onModified = quiet;
   } catch (e) { /* listeners are best-effort */ }
+  const onCursor = debounce(async () => {
+    const at = seq;
+    let rs;
+    try { rs = await readState({ withPages: false }); } catch (e) { return; }
+    if (at !== seq || !state.readState) return; // a full refresh owns the state now
+    state.readState.cursorMarkName = rs.cursorMarkName;
+    renderCursor($('cursor-row'), $('cursor-label'), cursorText());
+  }, 400);
+  try {
+    window.cool.document.onSelectionChanged = onCursor;
+  } catch (e) { /* best-effort */ }
   refresh();
 }
 

@@ -43,3 +43,27 @@ export function validateMarkResult(r) {
   const nz = (v) => typeof v === 'string' && v.trim() !== '';
   return nz(r.long_form) && nz(r.short_form) && nz(r.category);
 }
+
+// Marks of the same citation that remain linked in the document, excluding this one.
+export function otherMarksCount(linked, defId, markName) {
+  return linked.filter((l) => l.defId === defId && l.name !== markName).length;
+}
+
+export function removeMessage(longForm, others) {
+  const note = others > 0
+    ? `\n\n(${others} other mark${others === 1 ? '' : 's'} of this citation will remain.)`
+    : '';
+  return `Remove the citation mark for:\n\n${longForm}\n\nThe text will remain in the document; only the mark will be removed.${note}`;
+}
+
+export const WORD_SAVE_HINT = 'Highlights were cleared by a Word save. Tap to restore.';
+
+export function hintVisible(data, highlightOn) {
+  return !!data && data.highlights_on === true && highlightOn === false;
+}
+
+export function toggleLabel(highlightOn) {
+  if (highlightOn === true) return 'Highlights: On';
+  if (highlightOn === false) return 'Highlights: Off';
+  return 'Highlights';
+}

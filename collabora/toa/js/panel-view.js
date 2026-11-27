@@ -16,7 +16,7 @@ function headButton(cls, caret, label, count) {
   return b;
 }
 
-// ui: { openCats:Set, openDefs:Set }; on: { toggleCat(cat), toggleDef(defId), editDef(defId), jump(name) }
+// ui: { openCats:Set, openDefs:Set }; on: { toggleCat(cat), toggleDef(defId), editDef(defId), removeMark(name), jump(name) }
 export function renderList(container, groups, ui, on) {
   container.replaceChildren();
   if (groups.length === 0) {
@@ -49,7 +49,14 @@ export function renderList(container, groups, ui, on) {
         mb.type = 'button';
         mb.append(el('span', 'label', markLabel(m)));
         mb.onclick = () => on.jump(m.name);
-        frag.append(mb);
+        const rb = el('button', 'mark-remove', '🗑');
+        rb.type = 'button';
+        rb.title = 'Remove this mark';
+        rb.setAttribute('aria-label', 'Remove this mark');
+        rb.onclick = () => on.removeMark(m.name);
+        const mrow = el('div', 'mark-row');
+        mrow.append(mb, rb);
+        frag.append(mrow);
       }
     }
   }

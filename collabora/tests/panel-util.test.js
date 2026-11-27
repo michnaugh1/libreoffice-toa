@@ -86,3 +86,34 @@ test('toggleLabel', () => {
   assert.equal(toggleLabel(false), 'Highlights: Off');
   assert.equal(toggleLabel(null), 'Highlights');
 });
+
+import { parseThreshold, validThreshold, pagesByMarkId, driftWarning, builtMessage, DUPLICATE_TABLE_MESSAGE, NO_MARKS_STATUS, NO_PAGES_STATUS } from '../toa/js/panel-util.js';
+
+test('parseThreshold accepts integers 1-99 only', () => {
+  assert.equal(parseThreshold('5'), 5);
+  assert.equal(parseThreshold(' 12 '), 12);
+  assert.equal(parseThreshold('1'), 1);
+  assert.equal(parseThreshold('99'), 99);
+  for (const bad of ['0', '100', '-1', '2.5', '', 'abc', '5x', null, undefined, '1e1']) assert.equal(parseThreshold(bad), null, String(bad));
+});
+
+test('validThreshold', () => {
+  assert.equal(validThreshold(5), true);
+  assert.equal(validThreshold(0), false);
+  assert.equal(validThreshold(100), false);
+  assert.equal(validThreshold(2.5), false);
+  assert.equal(validThreshold('5'), false);
+});
+
+test('pagesByMarkId maps linked marks to pages', () => {
+  assert.deepEqual(pagesByMarkId([{ markId: 'a', page: 3 }, { markId: 'b', page: null }, { markId: 'c', page: 7 }]), { a: 3, b: null, c: 7 });
+});
+
+test('build messages', () => {
+  assert.equal(driftWarning(3), "3 marked citations won't appear in the table. Fix them under ⚠ Needs attention first, or build anyway?");
+  assert.equal(builtMessage(4), 'Table inserted (4 entries)');
+  assert.ok(DUPLICATE_TABLE_MESSAGE.startsWith('A Table of Authorities has already been inserted'));
+  assert.ok(DUPLICATE_TABLE_MESSAGE.endsWith('insert a new table?'));
+  assert.equal(NO_MARKS_STATUS, 'No citations are marked in this document yet.');
+  assert.equal(NO_PAGES_STATUS, "Couldn't determine page numbers for any citations.");
+});

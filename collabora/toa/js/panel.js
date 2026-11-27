@@ -1,9 +1,10 @@
 // Persistent TOA panel: state, refresh cycle, wiring. Later tasks add command handlers here.
-import { readState, jumpToMark, markSelection, removeMarkBookmark, writeData, setHighlight } from './uno-ops.js';
-import { parseToaData, serializeToaData, newId, bookmarkName, newDef, editDef, addMark, removeMark, allCategories } from './model.js';
+import { readState, jumpToMark, markSelection, removeMarkBookmark, writeData, setHighlight, insertTable } from './uno-ops.js';
+import { buildTableParagraphs } from './toa-layout.js';
+import { parseToaData, serializeToaData, DEFAULT_PASSIM_THRESHOLD, newId, bookmarkName, newDef, editDef, addMark, removeMark, allCategories } from './model.js';
 import { openDialog } from './dialog-io.js';
 import { classifyBookmarks, driftCount, panelGroups } from './drift.js';
-import { debounce, parseErrorStatus, truncate, unwrapDialogResult, validateMarkResult, otherMarksCount, removeMessage, hintVisible, toggleLabel, WORD_SAVE_HINT } from './panel-util.js';
+import { debounce, parseErrorStatus, truncate, unwrapDialogResult, validateMarkResult, otherMarksCount, removeMessage, hintVisible, toggleLabel, WORD_SAVE_HINT, parseThreshold, pagesByMarkId, driftWarning, builtMessage, DUPLICATE_TABLE_MESSAGE, NO_MARKS_STATUS, NO_PAGES_STATUS } from './panel-util.js';
 import { renderList, renderAttention, renderCursor } from './panel-view.js';
 
 export const state = { data: null, parseError: null, classified: null, readState: null };
@@ -20,7 +21,7 @@ export function setStatus(text, kind = 'info') {
 
 // Buttons whose handlers arrive in later tasks; all are mutating, so gate on canWrite().
 const MUTATING = ['btn-mark', 'btn-build', 'btn-hl', 'btn-cats', 'btn-edit', 'btn-remove'];
-const WIRED = ['btn-mark', 'btn-edit', 'btn-hl', 'btn-remove']; // handlers wired so far (later tasks add the rest)
+const WIRED = ['btn-mark', 'btn-build', 'btn-edit', 'btn-hl', 'btn-remove']; // handlers wired so far (later tasks add the rest)
 function syncButtons() {
   for (const id of MUTATING) $(id).disabled = !(WIRED.includes(id) && canWrite());
   $('hint').disabled = !canWrite();
@@ -233,6 +234,47 @@ async function toggleHighlights() {
   setStatus(target ? 'Highlights on.' : 'Highlights off.');
 }
 
+async function buildTable() {
+  const f = await freshData();
+  if (f.error) { setStatus(parseErrorStatus(f.error), 'error'); return; }
+  const c = classifyBookmarks(f.data, f.rs.bookmarks);
+  if (c.linked.length === 0) { setStatus(NO_MARKS_STATUS, 'error'); return; }
+  const confirmDlg = (title, message, okLabel) => runDialog({ title, message, okLabel },
+    { title, width: 380, height: 340 }, 'confirm');
+  const drift = driftCount(c);
+  if (drift > 0 && (await confirmDlg('Build Table', driftWarning(drift), 'Build anyway')) !== true) return;
+  if (f.rs.hasTableBookmark && (await confirmDlg('Table Already Exists', DUPLICATE_TABLE_MESSAGE, 'Insert anyway')) !== true) return;
+  const stored = parseThreshold(String(f.data.passim_threshold));
+  const opt = await runDialog({ passimThreshold: stored ?? DEFAULT_PASSIM_THRESHOLD },
+    { title: 'Build Table of Authorities', width: 380, height: 240 }, 'build');
+  if (!opt) return;
+  const threshold = parseThreshold(String(opt.passimThreshold));
+  if (threshold === null) { setStatus('Invalid passim threshold; nothing was inserted.', 'error'); return; }
+
+  // Re-read everything (with pages) right before writing; this restores the cursor,
+  // which is the insertion point.
+  const rs = await readState({ withPages: true });
+  const { data, error } = parseToaData(rs.toaDataRaw);
+  if (error) { setStatus(parseErrorStatus(error), 'error'); return; }
+  const linked = classifyBookmarks(data, rs.bookmarks).linked;
+  const { paragraphs, unresolved } = buildTableParagraphs(data, pagesByMarkId(linked), threshold);
+  if (paragraphs.length === 0) {
+    setStatus(unresolved.length ? NO_PAGES_STATUS : NO_MARKS_STATUS, 'error');
+    return;
+  }
+  data.passim_threshold = threshold;
+  await writeData(serializeToaData(data));
+  const r = await insertTable(paragraphs);
+  if (!r || !r.ok) {
+    await refresh();
+    setStatus(`Could not insert the table: ${(r && r.error) || 'unknown error'}`, 'error');
+    return;
+  }
+  const entries = paragraphs.filter((p) => p.kind === 'entry').length;
+  await refresh({ withPages: true });
+  setStatus(builtMessage(entries));
+}
+
 function cursorMarkNameNow() {
   const name = state.readState && state.readState.cursorMarkName;
   return name && cursorDefId() ? name : null;
@@ -279,6 +321,7 @@ function init() {
     if (!name) { setStatus('Put the cursor inside a marked citation first.', 'error'); return; }
     await removeCitation(name);
   });
+  $('btn-build').onclick = () => guarded(buildTable);
   $('btn-hl').onclick = () => guarded(toggleHighlights);
   $('hint').onclick = () => guarded(toggleHighlights);
   $('filter').addEventListener('input', (e) => { ui.filter = e.target.value; if (state.data) render(); });

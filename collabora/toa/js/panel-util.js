@@ -67,3 +67,27 @@ export function toggleLabel(highlightOn) {
   if (highlightOn === false) return 'Highlights: Off';
   return 'Highlights';
 }
+
+// ---- Build Table helpers ----
+export const NO_MARKS_STATUS = 'No citations are marked in this document yet.';
+export const NO_PAGES_STATUS = "Couldn't determine page numbers for any citations.";
+export const DUPLICATE_TABLE_MESSAGE = 'A Table of Authorities has already been inserted in this document.\n\nBuilding again will insert a SECOND table at the current cursor position.\n\nTo update, delete the old table manually first, then run Build Table again.\n\nContinue anyway and insert a new table?';
+
+export const validThreshold = (n) => Number.isInteger(n) && n >= 1 && n <= 99;
+
+// Strict integer 1-99 from text, else null.
+export function parseThreshold(text) {
+  const s = String(text ?? '').trim();
+  if (!/^\d{1,3}$/.test(s)) return null;
+  const n = Number(s);
+  return validThreshold(n) ? n : null;
+}
+
+export function pagesByMarkId(linked) {
+  const out = {};
+  for (const l of linked) out[l.markId] = l.page;
+  return out;
+}
+
+export const driftWarning = (n) => `${n} marked citations won't appear in the table. Fix them under ⚠ Needs attention first, or build anyway?`;
+export const builtMessage = (n) => `Table inserted (${n} entries)`;

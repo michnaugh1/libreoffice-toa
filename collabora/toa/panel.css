@@ -14,8 +14,7 @@ button { flex: 1; min-height: 44px; padding: 0 10px; font: inherit; color: #222;
 button:disabled { color: #999; background: #f7f7f7; border-color: #ddd; }
 #cursor-row { padding: 6px 0; border-top: 1px solid #ddd; }
 #cursor-label { font-size: 13px; color: #444; margin-bottom: 6px; overflow-wrap: anywhere; }
-#attention { min-height: 44px; display: flex; align-items: center; padding: 0 8px;
-             margin-bottom: 6px; background: #fff4d6; border: 1px solid #e0c060; border-radius: 8px; }
+#attention { margin-bottom: 6px; background: #fff4d6; border: 1px solid #e0c060; border-radius: 8px; }
 #attention[hidden], #cursor-row[hidden] { display: none; }
 #filter { width: 100%; min-height: 44px; padding: 0 10px; font-size: 16px; /* >=16px avoids iOS zoom */
           border: 1px solid #b8b8b8; border-radius: 8px; margin-bottom: 6px; background: #fff; color: #222; }
@@ -50,3 +49,14 @@ button:disabled { color: #999; background: #f7f7f7; border-color: #ddd; }
 .mark-remove:active { background: #e6eefb; }
 #hint { width: 100%; margin-top: 6px; min-height: 44px; background: #fff4d6; border-color: #e0c060; text-align: left; padding: 6px 10px; }
 #hint[hidden] { display: none; }
+
+#attention { display: block; }
+#attention[hidden] { display: none; }
+.att-head { display: flex; align-items: center; width: 100%; min-height: 44px; padding: 6px 8px; text-align: left;
+            background: #fff4d6; border: 0; border-radius: 8px; }
+.att-item { padding: 6px 8px; border-top: 1px solid #e0c060; }
+.att-title { font-size: 12px; color: #6b5300; }
+.att-text { font-size: 14px; overflow-wrap: anywhere; margin: 2px 0 6px; }
+.att-fixes { display: flex; gap: 8px; flex-wrap: wrap; }
+.att-fix { min-height: 44px; min-width: 88px; padding: 0 12px; }
+.att-fix.danger { color: #b00020; }

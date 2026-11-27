@@ -63,9 +63,28 @@ export function renderList(container, groups, ui, on) {
   container.append(frag);
 }
 
-export function renderAttention(node, count) {
-  node.hidden = count <= 0;
-  node.textContent = count > 0 ? `⚠ Needs attention (${count})` : '';
+// items: driftItems view-models; on: { toggleAttention(), fix(item, fixId) }
+export function renderAttention(node, items, open, on) {
+  node.hidden = items.length <= 0;
+  node.replaceChildren();
+  if (items.length === 0) return;
+  const head = headButton('att-head', open ? '▾' : '▸', `⚠ Needs attention (${items.length})`);
+  head.onclick = () => on.toggleAttention();
+  node.append(head);
+  if (!open) return;
+  for (const it of items) {
+    const row = el('div', 'att-item');
+    row.append(el('div', 'att-title', it.title), el('div', 'att-text', it.text));
+    const fx = el('div', 'att-fixes');
+    for (const f of it.fixes) {
+      const b = el('button', f.danger ? 'att-fix danger' : 'att-fix', f.label);
+      b.type = 'button';
+      b.onclick = () => on.fix(it, f.id);
+      fx.append(b);
+    }
+    row.append(fx);
+    node.append(row);
+  }
 }
 
 export function renderCursor(row, labelNode, text) {

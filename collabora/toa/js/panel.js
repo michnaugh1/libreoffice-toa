@@ -1,14 +1,16 @@
 // Persistent TOA panel: state, refresh cycle, wiring. Later tasks add command handlers here.
-import { readState, jumpToMark, markSelection, removeMarkBookmark, writeData, setHighlight, insertTable } from './uno-ops.js';
+import { readState, jumpToMark, markSelection, removeMarkBookmark, renameBookmark, writeData, setHighlight, insertTable } from './uno-ops.js';
 import { buildTableParagraphs } from './toa-layout.js';
 import { parseToaData, serializeToaData, DEFAULT_PASSIM_THRESHOLD, newId, bookmarkName, newDef, editDef, addMark, removeMark, allCategories } from './model.js';
 import { openDialog } from './dialog-io.js';
 import { classifyBookmarks, driftCount, panelGroups } from './drift.js';
 import { debounce, parseErrorStatus, truncate, unwrapDialogResult, validateMarkResult, otherMarksCount, removeMessage, hintVisible, toggleLabel, WORD_SAVE_HINT, parseThreshold, pagesByMarkId, driftWarning, builtMessage, DUPLICATE_TABLE_MESSAGE, NO_MARKS_STATUS, NO_PAGES_STATUS } from './panel-util.js';
 import { renderList, renderAttention, renderCursor } from './panel-view.js';
+import { addCategory, usageCounts, driftItems } from './categories.js';
+import { DEFAULT_CATEGORIES } from './model.js';
 
 export const state = { data: null, parseError: null, classified: null, readState: null };
-const ui = { filter: '', openCats: new Set(), openDefs: new Set(), catsInit: false };
+const ui = { filter: '', openCats: new Set(), openDefs: new Set(), attOpen: false, catsInit: false };
 const $ = (id) => document.getElementById(id);
 
 export const canWrite = () => state.data !== null && !state.parseError;
@@ -21,7 +23,7 @@ export function setStatus(text, kind = 'info') {
 
 // Buttons whose handlers arrive in later tasks; all are mutating, so gate on canWrite().
 const MUTATING = ['btn-mark', 'btn-build', 'btn-hl', 'btn-cats', 'btn-edit', 'btn-remove'];
-const WIRED = ['btn-mark', 'btn-build', 'btn-edit', 'btn-hl', 'btn-remove']; // handlers wired so far (later tasks add the rest)
+const WIRED = ['btn-mark', 'btn-build', 'btn-edit', 'btn-hl', 'btn-remove', 'btn-cats'];
 function syncButtons() {
   for (const id of MUTATING) $(id).disabled = !(WIRED.includes(id) && canWrite());
   $('hint').disabled = !canWrite();
@@ -46,7 +48,7 @@ function cursorText() {
 function render() {
   if (state.parseError) {
     $('list').replaceChildren();
-    renderAttention($('attention'), 0);
+    renderAttention($('attention'), [], false, handlers);
     renderCursor($('cursor-row'), $('cursor-label'), '');
     renderHighlights();
     setStatus(parseErrorStatus(state.parseError), 'error');
@@ -60,7 +62,7 @@ function render() {
   }
   const filtering = ui.filter.trim() !== '';
   renderList($('list'), groups, filtering ? { openCats: new Set(groups.map((g) => g.category)), openDefs: new Set(groups.flatMap((g) => g.defs.map((d) => d.defId))) } : ui, handlers);
-  renderAttention($('attention'), driftCount(state.classified));
+  renderAttention($('attention'), driftItems(state.classified, state.data), ui.attOpen, handlers);
   renderCursor($('cursor-row'), $('cursor-label'), cursorText());
   renderHighlights();
   syncButtons();
@@ -275,6 +277,124 @@ async function buildTable() {
   setStatus(builtMessage(entries, unresolved.length), unresolved.length ? 'error' : 'info');
 }
 
+// ---- Manage Categories ----
+async function manageCategories() {
+  const { data, error } = await freshData();
+  if (error) { setStatus(parseErrorStatus(error), 'error'); return; }
+  const res = await runDialog({ defaults: DEFAULT_CATEGORIES, custom: data.custom_categories || [], usage: usageCounts(data) },
+    { title: 'Manage Categories', width: 420, height: 540 }, 'categories');
+  if (!res) return;
+  if (!Array.isArray(res)) { setStatus('Invalid category list; nothing was changed.', 'error'); return; }
+  let custom = [];
+  for (const c of res) {
+    const r = addCategory(DEFAULT_CATEGORIES, custom, c);
+    if (!r.ok) { setStatus(`Invalid category list (${r.error}); nothing was changed.`, 'error'); return; }
+    custom = r.custom;
+  }
+  const f = await freshData();
+  if (f.error) { setStatus(parseErrorStatus(f.error), 'error'); return; }
+  f.data.custom_categories = custom;
+  await writeData(serializeToaData(f.data));
+  await refresh();
+  setStatus('Categories saved.');
+}
+
+// ---- Drift repair ----
+const NO_LONGER = 'That item no longer needs attention.';
+const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+
+async function findDrift(kind, key) {
+  const f = await freshData();
+  if (f.error) { setStatus(parseErrorStatus(f.error), 'error'); return null; }
+  const c = classifyBookmarks(f.data, f.rs.bookmarks);
+  const item = kind === 'stale' ? c.stale.find((s) => s.markId === key)
+    : (kind === 'copy' ? c.copies : c.orphans).find((x) => x.name === key);
+  if (!item) { setStatus(NO_LONGER); await refresh(); return null; }
+  return { data: f.data, item };
+}
+
+const pickDef = (data, text, title) => runDialog(
+  { mode: 'mark', selectedText: text, categories: allCategories(data),
+    defs: Object.entries(data.citation_defs).map(([defId, d]) => ({ defId, ...d })) },
+  { title, width: 420, height: 380 });
+
+// Rename (when needed) then attach markId to the chosen/new definition in freshly read data.
+async function attachMark({ name, markId, renameFirst, res }) {
+  let id = markId;
+  if (renameFirst) {
+    id = newId();
+    const r = await renameBookmark(name, bookmarkName(id));
+    if (!r || !r.ok) { setStatus('Could not relink the mark in the document.', 'error'); return false; }
+  }
+  try {
+    const g = await freshData();
+    if (g.error) throw new Error(g.error);
+    let defId = res.def_id;
+    if (defId) {
+      if (!has(g.data.citation_defs, defId)) throw new Error('that citation no longer exists');
+    } else {
+      defId = newDef(g.data, res);
+    }
+    addMark(g.data, id, defId);
+    await writeData(serializeToaData(g.data));
+    await refresh();
+    setStatus(`Linked to "${g.data.citation_defs[defId].short_form}".`);
+    return true;
+  } catch (e) {
+    await refresh();
+    setStatus(`The mark was relinked but the citation data couldn't be saved (${errText(e)}). It will show as an unlinked mark.`, 'error');
+    return false;
+  }
+}
+
+async function fixDrift(item, fixId) {
+  const found = await findDrift(item.kind, item.kind === 'stale' ? item.ref.markId : item.ref.name);
+  if (!found) return;
+  const { data, item: cur } = found;
+  const confirmDlg = (title, message, okLabel) => runDialog({ title, message, okLabel },
+    { title, width: 380, height: 300 }, 'confirm');
+
+  if (item.kind === 'copy' && fixId === 'link') {
+    if (cur.sourceDefId) {
+      await attachMark({ name: cur.name, renameFirst: true, res: { def_id: cur.sourceDefId } });
+      return;
+    }
+    const res = await pickDef(data, cur.text, 'Link Copied Citation');
+    if (!res) return;
+    if (!validateMarkResult(res)) { setStatus('Invalid citation fields; nothing was changed.', 'error'); return; }
+    if (!(await findDrift('copy', cur.name))) return;
+    await attachMark({ name: cur.name, renameFirst: true, res });
+  } else if (item.kind === 'orphan' && fixId === 'markas') {
+    const res = await pickDef(data, cur.text, 'Mark as…');
+    if (!res) return;
+    if (!validateMarkResult(res)) { setStatus('Invalid citation fields; nothing was changed.', 'error'); return; }
+    if (!(await findDrift('orphan', cur.name))) return;
+    await attachMark({ name: cur.name, markId: cur.markId, renameFirst: cur.markId === null, res });
+  } else if (fixId === 'unmark') {
+    if ((await confirmDlg('Unmark', `Remove this citation mark?\n\n“${truncate(cur.text, 80)}”\n\nThe text stays in the document; only the mark is removed.`, 'Unmark')) !== true) return;
+    const again = await findDrift(item.kind, cur.name);
+    if (!again) return;
+    const removed = await removeMarkBookmark(cur.name);
+    if (!removed) { setStatus('That mark is no longer in the document.', 'error'); await refresh(); return; }
+    if (cur.markId && has(again.data.citation_marks, cur.markId)) { // dangling data entry for this id
+      try { removeMark(again.data, cur.markId); await writeData(serializeToaData(again.data)); } catch (e) {
+        await refresh(); setStatus(`Mark removed, but the data couldn't be updated (${errText(e)}).`, 'error'); return;
+      }
+    }
+    await refresh();
+    setStatus('Removed the mark.');
+  } else if (item.kind === 'stale' && fixId === 'clear') {
+    const def = data.citation_defs[cur.defId];
+    if ((await confirmDlg('Clear', `Clear the record of a mark that is no longer in the document?\n\n${def ? def.short_form : '(unknown citation)'}`, 'Clear')) !== true) return;
+    const again = await findDrift('stale', cur.markId);
+    if (!again) return;
+    removeMark(again.data, cur.markId);
+    await writeData(serializeToaData(again.data));
+    await refresh();
+    setStatus('Cleared.');
+  }
+}
+
 function cursorMarkNameNow() {
   const name = state.readState && state.readState.cursorMarkName;
   return name && cursorDefId() ? name : null;
@@ -287,6 +407,8 @@ function cursorDefId() {
 }
 
 const handlers = {
+  toggleAttention() { ui.attOpen = !ui.attOpen; render(); },
+  fix(item, fixId) { return guarded(() => fixDrift(item, fixId)); },
   editDef(defId) { return guarded(() => editCitation(defId)); },
   removeMark(name) { return guarded(() => removeCitation(name)); },
   toggleCat(cat) {
@@ -321,6 +443,7 @@ function init() {
     if (!name) { setStatus('Put the cursor inside a marked citation first.', 'error'); return; }
     await removeCitation(name);
   });
+  $('btn-cats').onclick = () => guarded(manageCategories);
   $('btn-build').onclick = () => guarded(buildTable);
   $('btn-hl').onclick = () => guarded(toggleHighlights);
   $('hint').onclick = () => guarded(toggleHighlights);

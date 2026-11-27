@@ -110,8 +110,12 @@ test('pagesByMarkId maps linked marks to pages', () => {
 });
 
 test('build messages', () => {
+  assert.equal(driftWarning(1), "1 marked citation won't appear in the table. Fix them under ⚠ Needs attention first, or build anyway?");
   assert.equal(driftWarning(3), "3 marked citations won't appear in the table. Fix them under ⚠ Needs attention first, or build anyway?");
-  assert.equal(builtMessage(4), 'Table inserted (4 entries)');
+  assert.equal(builtMessage(1), 'Table inserted (1 entry)');
+  assert.equal(builtMessage(12), 'Table inserted (12 entries)');
+  assert.equal(builtMessage(12, 1), 'Table inserted (12 entries) — 1 citation skipped (no page number).');
+  assert.equal(builtMessage(12, 2), 'Table inserted (12 entries) — 2 citations skipped (no page number).');
   assert.ok(DUPLICATE_TABLE_MESSAGE.startsWith('A Table of Authorities has already been inserted'));
   assert.ok(DUPLICATE_TABLE_MESSAGE.endsWith('insert a new table?'));
   assert.equal(NO_MARKS_STATUS, 'No citations are marked in this document yet.');

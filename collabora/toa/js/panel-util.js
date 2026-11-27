@@ -89,5 +89,8 @@ export function pagesByMarkId(linked) {
   return out;
 }
 
-export const driftWarning = (n) => `${n} marked citations won't appear in the table. Fix them under ⚠ Needs attention first, or build anyway?`;
-export const builtMessage = (n) => `Table inserted (${n} entries)`;
+export const driftWarning = (n) => `${n} marked citation${n === 1 ? '' : 's'} won't appear in the table. Fix them under ⚠ Needs attention first, or build anyway?`;
+export function builtMessage(n, skipped = 0) {
+  const base = `Table inserted (${n} ${n === 1 ? 'entry' : 'entries'})`;
+  return skipped > 0 ? `${base} — ${skipped} citation${skipped === 1 ? '' : 's'} skipped (no page number).` : base;
+}

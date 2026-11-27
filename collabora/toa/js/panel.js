@@ -272,7 +272,7 @@ async function buildTable() {
   }
   const entries = paragraphs.filter((p) => p.kind === 'entry').length;
   await refresh({ withPages: true });
-  setStatus(builtMessage(entries));
+  setStatus(builtMessage(entries, unresolved.length), unresolved.length ? 'error' : 'info');
 }
 
 function cursorMarkNameNow() {

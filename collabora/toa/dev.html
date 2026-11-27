@@ -28,10 +28,12 @@
 <button id="b8">setHighlight(true)</button>
 <button id="b9">jumpToMark(name)</button>
 <button id="b10">insertTable (3 sample paragraphs)</button>
+<button id="seed">Seed 24 test citations (REPLACES TOA_DATA — test docs only)</button>
 <div class="row"><button id="copy">Copy log</button><button id="clear">Clear log</button></div>
 <pre id="out">Log appears here.</pre>
 <script type="module">
   import * as ops from './js/uno-ops.js';
+  import { newId, emptyData, newDef, addMark, serializeToaData, bookmarkName } from './js/model.js';
   const out = document.getElementById('out');
   const log = [];
   const say = (s) => { log.push(s); out.textContent = log.slice(-80).join('\n'); };
@@ -60,6 +62,68 @@
     { kind: 'heading', text: 'Cases' },
     { kind: 'entry', text: 'Brown v. Board of Education, 347 U.S. 483 (1954)\t3, 7' },
   ]));
+
+  // Self-contained: runs in the JS-UNO context via cool.callRemote.
+  function remoteSeed(C, bookmarkNames) {
+    const desktop = uno.idl.com.sun.star.frame.Desktop.create(uno.componentContext);
+    const model = desktop.getCurrentFrame().getController().getModel();
+    const text = model.getText();
+    const um = model.getUndoManager();
+    let inCtx = false;
+    try { um.enterUndoContext('Seed test citations'); inCtx = true; } catch (e) { /* unsupported */ }
+    let done = 0;
+    try {
+      const styles = model.getStyleFamilies().getByName('CharacterStyles');
+      if (!styles.hasByName(C.STYLE)) {
+        styles.insertByName(C.STYLE, model.createInstance('com.sun.star.style.CharacterStyle'));
+        styles.getByName(C.STYLE).setPropertyValue('CharHighlight', C.HL_ON);
+      }
+      const en = text.createEnumeration();
+      while (en.hasMoreElements() && done < bookmarkNames.length) {
+        const para = en.nextElement();
+        if (!para.supportsService('com.sun.star.text.Paragraph')) continue;
+        const str = String(para.getString());
+        const re = /[A-Za-z]{6,}/g;
+        let m;
+        while ((m = re.exec(str)) !== null && done < bookmarkNames.length) {
+          const cur = text.createTextCursorByRange(para.getStart());
+          cur.goRight(m.index, false);
+          cur.goRight(m[0].length, true);
+          if (String(cur.getString()) !== m[0]) continue;
+          cur.setPropertyValue('CharStyleName', C.STYLE);
+          const bm = model.createInstance('com.sun.star.text.Bookmark');
+          bm.setName(bookmarkNames[done]);
+          text.insertTextContent(cur, bm, true);
+          done++;
+        }
+      }
+    } finally {
+      if (inCtx) um.leaveUndoContext();
+    }
+    return done;
+  }
+  $('seed').onclick = () => {
+    if (!confirm('This REPLACES TOA_DATA and marks 24 words in this document. Test documents only. Continue?')) return;
+    run('seed 24 citations', async () => {
+      const data = emptyData();
+      data.custom_categories = ['Treatises'];
+      const specs = [];
+      for (let i = 1; i <= 8; i++) specs.push(['Test Case ' + i, 'Cases']);
+      for (let i = 1; i <= 3; i++) specs.push(['Test Stat ' + i, 'Statutes']);
+      specs.push(['Test Treatise', 'Treatises']);
+      const plan = []; // [markId, defId]
+      for (const [short_form, category] of specs) {
+        const defId = newDef(data, { long_form: short_form + ', 123 Mich 456 (2020)', short_form, category });
+        for (let k = 0; k < 2; k++) plan.push([newId(), defId]);
+      }
+      const marked = await cool.callRemote(remoteSeed, ops.C, plan.map(([id]) => bookmarkName(id)));
+      for (const [id, defId] of plan.slice(0, marked)) addMark(data, id, defId);
+      const used = new Set(Object.values(data.citation_marks));
+      for (const d of Object.keys(data.citation_defs)) if (!used.has(d)) delete data.citation_defs[d];
+      await ops.writeData(serializeToaData(data));
+      return { marked, defs: Object.keys(data.citation_defs).length };
+    });
+  };
   $('clear').onclick = () => { log.length = 0; out.textContent = 'Log cleared.'; };
   $('copy').onclick = () => {
     if (navigator.clipboard) navigator.clipboard.writeText(log.join('\n')).then(() => say('(log copied)'), () => say('(copy blocked)'));

@@ -3,7 +3,7 @@ import { readState, jumpToMark, markSelection, removeMarkBookmark, writeData } f
 import { parseToaData, serializeToaData, newId, bookmarkName, newDef, editDef, addMark, allCategories } from './model.js';
 import { openDialog } from './dialog-io.js';
 import { classifyBookmarks, driftCount, panelGroups } from './drift.js';
-import { debounce, parseErrorStatus, truncate } from './panel-util.js';
+import { debounce, parseErrorStatus, truncate, unwrapDialogResult, validateMarkResult } from './panel-util.js';
 import { renderList, renderAttention, renderCursor } from './panel-view.js';
 
 export const state = { data: null, parseError: null, classified: null, readState: null };
@@ -104,7 +104,12 @@ async function guarded(fn) {
 }
 
 async function runDialog(input, size) {
-  try { return await openDialog('mark', input, size); } catch (e) { return null; }
+  try {
+    return unwrapDialogResult(await openDialog('mark', input, size));
+  } catch (e) {
+    setStatus(`Could not open the dialog: ${errText(e)}`, 'error');
+    return null;
+  }
 }
 
 async function markCitation() {
@@ -115,12 +120,19 @@ async function markCitation() {
   const defs = Object.entries(data.citation_defs).map(([defId, d]) => ({ defId, ...d }));
   const res = await runDialog({ mode: 'mark', selectedText, categories: allCategories(data), defs },
     { title: 'Mark Citation', width: 420, height: 380 });
-  if (!res || typeof res !== 'object') return; // cancelled: nothing was inserted
+  if (!res) return; // cancelled: nothing was inserted
+  if (!validateMarkResult(res)) { setStatus('Invalid citation fields; nothing was marked.', 'error'); return; }
+  const cur = await readState({ withPages: false });
+  if ((cur.selectionText || '') !== selectedText) {
+    setStatus('Selection changed while the dialog was open — nothing was marked.', 'error');
+    return;
+  }
   const name = bookmarkName(newId());
   const m = await markSelection(name);
   if (!m.ok) {
-    setStatus(m.reason === 'no-selection' ? 'Select the full citation text first.'
-      : "Couldn't mark here — citations can't be marked inside headers, footers or text boxes.", 'error');
+    if (m.reason === 'no-selection') setStatus('Select the full citation text first.', 'error');
+    else if (m.reason === 'insert-failed') setStatus("Couldn't mark here — citations can't be marked inside headers, footers or text boxes.", 'error');
+    else setStatus(`Could not mark: ${m.reason || 'unknown'}${m.detail ? ` (${m.detail})` : ''}`, 'error');
     return;
   }
   const rollback = async () => { try { await removeMarkBookmark(name); } catch (e) { /* best effort */ } };
@@ -154,7 +166,8 @@ async function editCitation(defId) {
   const res = await runDialog({ mode: 'edit', selectedText: def.long_form, categories: allCategories(data),
     initial: { long_form: def.long_form, short_form: def.short_form, category: def.category } },
     { title: 'Edit Citation', width: 420, height: 380 });
-  if (!res || typeof res !== 'object' || res.def_id) return;
+  if (!res || res.def_id) return;
+  if (!validateMarkResult(res)) { setStatus('Invalid citation fields; nothing was changed.', 'error'); return; }
   const f = await freshData();
   if (f.error) { setStatus(parseErrorStatus(f.error), 'error'); return; }
   if (!f.data.citation_defs[defId]) { setStatus('That citation no longer exists.', 'error'); return; }

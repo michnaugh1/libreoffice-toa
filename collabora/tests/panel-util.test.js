@@ -33,3 +33,25 @@ test('debounce coalesces calls', () => {
   q[0][1]();
   assert.equal(n, 1);
 });
+
+import { unwrapDialogResult, validateMarkResult } from '../toa/js/panel-util.js';
+
+test('unwrapDialogResult', () => {
+  assert.equal(unwrapDialogResult(null), null);
+  assert.equal(unwrapDialogResult(undefined), null);
+  assert.equal(unwrapDialogResult({ cancelled: true }), null);
+  assert.equal(unwrapDialogResult({ cancelled: true, value: 1 }), null);
+  assert.deepEqual(unwrapDialogResult({ cancelled: false, value: { a: 1 } }), { a: 1 });
+  assert.equal(unwrapDialogResult({ cancelled: false }), null);
+});
+
+test('validateMarkResult', () => {
+  const ok = { long_form: 'a', short_form: 'b', category: 'Cases', def_id: null };
+  assert.equal(validateMarkResult(ok), true);
+  assert.equal(validateMarkResult({ def_id: 'abc' }), true);
+  assert.equal(validateMarkResult(null), false);
+  assert.equal(validateMarkResult({ ...ok, long_form: '  ' }), false);
+  assert.equal(validateMarkResult({ ...ok, short_form: undefined }), false);
+  assert.equal(validateMarkResult({ ...ok, category: '' }), false);
+  assert.equal(validateMarkResult({ ...ok, long_form: 5 }), false);
+});

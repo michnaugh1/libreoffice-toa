@@ -29,3 +29,17 @@ export function groupCount(group) {
 export function parseErrorStatus(detail) {
   return `TOA data in this document can't be read — nothing will be changed. (${detail})`;
 }
+
+// cool.dialog.open resolves {cancelled, value}; return the payload or null when cancelled.
+export function unwrapDialogResult(r) {
+  if (!r || r.cancelled) return null;
+  return r.value === undefined ? null : r.value;
+}
+
+// A reuse result {def_id} or a new/edited citation with non-blank fields.
+export function validateMarkResult(r) {
+  if (!r || typeof r !== 'object') return false;
+  if (typeof r.def_id === 'string' && r.def_id) return true;
+  const nz = (v) => typeof v === 'string' && v.trim() !== '';
+  return nz(r.long_form) && nz(r.short_form) && nz(r.category);
+}

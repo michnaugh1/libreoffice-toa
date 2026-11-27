@@ -62,12 +62,20 @@ function remoteReadState(C, withPages) {
     } catch (e) { /* skip */ }
   }
 
-  // Save the cursor (start and end) before pages move it.
+  // Save the cursor (start and end) before pages move it. Ranges come from the view cursor's
+  // own text (it may be in a table cell, header, footnote or frame). If saving fails, skip
+  // pages (null) rather than move the cursor without being able to restore it.
   let savedStart = null;
   let savedEnd = null;
-  if (withPages) {
-    savedStart = text.createTextCursorByRange(vc.getStart());
-    savedEnd = text.createTextCursorByRange(vc.getEnd());
+  let doPages = !!withPages;
+  if (doPages) {
+    try {
+      const vcText = vc.getText();
+      savedStart = vcText.createTextCursorByRange(vc.getStart());
+      savedEnd = vcText.createTextCursorByRange(vc.getEnd());
+    } catch (e) {
+      try { savedStart = vc.getStart(); savedEnd = vc.getEnd(); } catch (e2) { doPages = false; }
+    }
   }
   try {
     for (const name of names) {
@@ -76,7 +84,7 @@ function remoteReadState(C, withPages) {
       try {
         const anchor = bms.getByName(name).getAnchor();
         anchorText = String(anchor.getString());
-        if (withPages) {
+        if (doPages) {
           vc.gotoRange(anchor.getStart(), false);
           let p = vc.getPage();
           let after = p;
@@ -88,7 +96,7 @@ function remoteReadState(C, withPages) {
       res.bookmarks.push({ name: name, text: anchorText, page: page });
     }
   } finally {
-    if (withPages) {
+    if (doPages) {
       try {
         vc.gotoRange(savedStart, false);
         vc.gotoRange(savedEnd, true);
@@ -272,8 +280,8 @@ function remoteInsertTable(C, paragraphs) {
 
   const um = model.getUndoManager();
   let inCtx = false;
-  try { um.enterUndoContext('Insert Table of Authorities'); inCtx = true; } catch (e) { /* unsupported */ }
-  let touched = false;
+  const UNDO_TITLE = 'Insert Table of Authorities';
+  try { um.enterUndoContext(UNDO_TITLE); inCtx = true; } catch (e) { /* unsupported */ }
   let failure = null;
   try {
     const insertRange = vc.getStart();
@@ -287,10 +295,15 @@ function remoteInsertTable(C, paragraphs) {
       best(cursor, 'ParaAdjust', kind === 'title' ? sty.ParagraphAdjust.CENTER : sty.ParagraphAdjust.LEFT);
       // Must not fail silently: no dot leaders means a wrong table.
       cursor.setPropertyValue('ParaTabStops', kind === 'entry' ? dotTab() : noTabs());
+      if (kind === 'entry') {
+        const rb = Array.from(cursor.getPropertyValue('ParaTabStops'));
+        if (rb.length !== 1 || rb[0].Position !== width - 100 || String(rb[0].FillChar) !== '.') {
+          throw new Error('tab stops not applied');
+        }
+      }
       best(cursor, 'ParaLeftMargin', 0);
       best(cursor, 'ParaFirstLineIndent', 0);
       text.insertString(cursor, kind === 'blank' ? '' : String(p.text), false);
-      touched = true;
       text.insertControlCharacter(cursor, 0, false); // PARAGRAPH_BREAK
     }
     try {
@@ -306,9 +319,13 @@ function remoteInsertTable(C, paragraphs) {
     if (inCtx) um.leaveUndoContext();
   }
   if (failure !== null) {
-    if (touched && inCtx) {
-      try { if (um.isUndoPossible()) um.undo(); failure += ' (partial insert undone)'; } catch (e) { failure += ' (partial insert remains)'; }
-    }
+    // Roll back only our own undo action, identified by its exact title on top of the stack.
+    try {
+      if (inCtx && um.isUndoPossible() && um.getCurrentUndoActionTitle() === UNDO_TITLE) {
+        um.undo();
+        failure += ' (partial insert undone)';
+      }
+    } catch (e) { failure += ' (rollback failed)'; }
     return { ok: false, error: failure };
   }
   return { ok: true };

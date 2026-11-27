@@ -16,7 +16,7 @@ function headButton(cls, caret, label, count) {
   return b;
 }
 
-// ui: { openCats:Set, openDefs:Set }; on: { toggleCat(cat), toggleDef(defId), jump(name) }
+// ui: { openCats:Set, openDefs:Set }; on: { toggleCat(cat), toggleDef(defId), editDef(defId), jump(name) }
 export function renderList(container, groups, ui, on) {
   container.replaceChildren();
   if (groups.length === 0) {
@@ -35,7 +35,14 @@ export function renderList(container, groups, ui, on) {
       const dh = headButton('def-head', dOpen ? '▾' : '▸', d.short_form, `×${d.marks.length}`);
       dh.title = d.long_form;
       dh.onclick = () => on.toggleDef(d.defId);
-      frag.append(dh);
+      const eb = el('button', 'def-edit', '✎');
+      eb.type = 'button';
+      eb.title = 'Edit citation';
+      eb.setAttribute('aria-label', 'Edit citation');
+      eb.onclick = () => on.editDef(d.defId);
+      const wrap = el('div', 'def-row');
+      wrap.append(dh, eb);
+      frag.append(wrap);
       if (!dOpen) continue;
       for (const m of d.marks) {
         const mb = el('button', 'mark');

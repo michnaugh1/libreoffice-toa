@@ -36,3 +36,9 @@ button:disabled { color: #999; background: #f7f7f7; border-color: #ddd; }
 #status { margin-top: 6px; min-height: 20px; font-size: 13px; color: #444; overflow-wrap: anywhere; }
 #status.error { color: #b00020; }
 #dev { margin-top: 4px; font-size: 11px; }
+
+.def-row { display: flex; border-bottom: 1px solid #eee; }
+.def-row .def-head { flex: 1; min-width: 0; border-bottom: 0; }
+.def-edit { flex: none; width: 48px; min-height: 44px; padding: 0; border: 0; border-left: 1px solid #eee;
+            border-radius: 0; background: #fff; font-size: 18px; }
+.def-edit:active { background: #e6eefb; }

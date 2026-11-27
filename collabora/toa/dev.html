@@ -1,0 +1,70 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TOA Developer Checks</title>
+<style>
+  body { font: 14px system-ui, sans-serif; margin: 8px; }
+  button { display: block; width: 100%; margin: 5px 0; padding: 9px; font-size: 15px; }
+  input { width: 100%; box-sizing: border-box; padding: 6px; margin: 3px 0; font-size: 14px; }
+  pre { white-space: pre-wrap; background: #f4f4f4; padding: 6px; font-size: 12px; user-select: text; }
+  .row { display: flex; gap: 6px; }
+</style>
+<script src="../cool.js"></script>
+</head>
+<body>
+<h3>TOA developer checks</h3>
+<p><a href="index.html">Back</a></p>
+<label>Bookmark name <input id="name" value="TOA_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1"></label>
+<label>New name (rename) <input id="newname" value="TOA_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa2"></label>
+<button id="b1">readState (no pages)</button>
+<button id="b2">readState (with pages)</button>
+<button id="b3">markSelection(name)</button>
+<button id="b4">writeData (test JSON)</button>
+<button id="b5">removeMarkBookmark(name)</button>
+<button id="b6">renameBookmark(name, new name)</button>
+<button id="b7">setHighlight(false)</button>
+<button id="b8">setHighlight(true)</button>
+<button id="b9">jumpToMark(name)</button>
+<button id="b10">insertTable (3 sample paragraphs)</button>
+<div class="row"><button id="copy">Copy log</button><button id="clear">Clear log</button></div>
+<pre id="out">Log appears here.</pre>
+<script type="module">
+  import * as ops from './js/uno-ops.js';
+  const out = document.getElementById('out');
+  const log = [];
+  const say = (s) => { log.push(s); out.textContent = log.slice(-80).join('\n'); };
+  const fmt = (v) => { const s = JSON.stringify(v); return s === undefined ? 'undefined (returned nothing)' : s; };
+  const run = (label, fn) => {
+    say('> ' + label + ' ...');
+    const timeout = new Promise((_, rej) => setTimeout(() => rej(new Error('TIMED OUT')), 20000));
+    return Promise.race([Promise.resolve().then(fn), timeout]).then(
+      (v) => say('  ' + label + ' OK: ' + fmt(v)),
+      (e) => say('  ' + label + ' FAILED: ' + ((e && (e.stack || e.message)) || e)));
+  };
+  const $ = (id) => document.getElementById(id);
+  const nm = () => $('name').value.trim();
+  $('b1').onclick = () => run('readState', () => ops.readState({ withPages: false }));
+  $('b2').onclick = () => run('readState+pages', () => ops.readState({ withPages: true }));
+  $('b3').onclick = () => run('markSelection', () => ops.markSelection(nm()));
+  $('b4').onclick = () => run('writeData', () => ops.writeData(JSON.stringify({ version: 2, devProbe: Date.now() })));
+  $('b5').onclick = () => run('removeMarkBookmark', () => ops.removeMarkBookmark(nm()));
+  $('b6').onclick = () => run('renameBookmark', () => ops.renameBookmark(nm(), $('newname').value.trim()));
+  $('b7').onclick = () => run('setHighlight(false)', () => ops.setHighlight(false));
+  $('b8').onclick = () => run('setHighlight(true)', () => ops.setHighlight(true));
+  $('b9').onclick = () => run('jumpToMark', () => ops.jumpToMark(nm()));
+  $('b10').onclick = () => run('insertTable', () => ops.insertTable([
+    { kind: 'title', text: 'TABLE OF AUTHORITIES' },
+    { kind: 'blank', text: '' },
+    { kind: 'heading', text: 'Cases' },
+    { kind: 'entry', text: 'Brown v. Board of Education, 347 U.S. 483 (1954)\t3, 7' },
+  ]));
+  $('clear').onclick = () => { log.length = 0; out.textContent = 'Log cleared.'; };
+  $('copy').onclick = () => {
+    if (navigator.clipboard) navigator.clipboard.writeText(log.join('\n')).then(() => say('(log copied)'), () => say('(copy blocked)'));
+    else say('(no clipboard; long-press the log)');
+  };
+</script>
+</body>
+</html>

@@ -11,6 +11,15 @@ export function formatPages(pages, threshold) {
 }
 
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+// Known categories (in allCategories order) first, then unknown ones in
+// code-point order; only categories in `present` (an iterable) are returned.
+export function orderCategories(data, present) {
+  const set = new Set(present);
+  const known = allCategories(data);
+  const unknown = [...set].filter((c) => !known.includes(c)).sort(cmp);
+  return [...known, ...unknown].filter((c) => set.has(c));
+}
+
 const cmpEntry = (a, b) => cmp(a[0], b[0]) || cmp(a[1], b[1]) || cmp(a[2], b[2]);
 
 export function buildTableParagraphs(data, pagesByMarkId, threshold) {
@@ -40,9 +49,7 @@ export function buildTableParagraphs(data, pagesByMarkId, threshold) {
 
   if (groups.size === 0) return { paragraphs: [], unresolved };
 
-  const known = allCategories(data);
-  const unknown = [...groups.keys()].filter((c) => !known.includes(c)).sort(cmp);
-  const order = [...known, ...unknown].filter((c) => groups.has(c));
+  const order = orderCategories(data, groups.keys());
 
   const paragraphs = [
     { kind: 'title', text: TITLE },

@@ -67,12 +67,23 @@ for p in index.html "v$VER/panel.html" "v$VER/js/panel.js" "v$VER/dialogs/confir
   [[ "$code" == "200" ]] || { echo "FAIL: $p HTTP $code" >&2; exit 1; }
 done
 
-vbody="$(curl -sS --max-time 15 "$BASE""version.json?t=$(date +%s)" 2>/dev/null || true)"
-echo "version.json: $vbody"
-if ! printf '%s' "$vbody" | python3 -c 'import sys,json; sys.exit(0 if json.load(sys.stdin).get("v")==sys.argv[1] else 1)' "$VER" 2>/dev/null; then
-  echo "FAIL: version.json does not report v=$VER" >&2; exit 1
-fi
-jbody="$(curl -sS --max-time 15 "$BASE""ver.js?t=$(date +%s)" 2>/dev/null || true)"
-echo "ver.js: $jbody"
-[[ "$jbody" == "window.TOA_VERSION=\"$VER\";" ]] || { echo "FAIL: ver.js does not report $VER" >&2; exit 1; }
+# Retry each check up to 3 times, 1 s apart (the server sometimes resets tiny-file responses).
+check_version() {
+  local i vbody jbody ok_v=0 ok_j=0
+  for i in 1 2 3; do
+    vbody="$(curl -sS --max-time 15 "$BASE""version.json?t=$(date +%s)" 2>/dev/null || true)"
+    if printf '%s' "$vbody" | python3 -c 'import sys,json; sys.exit(0 if json.load(sys.stdin).get("v")==sys.argv[1] else 1)' "$VER" 2>/dev/null; then ok_v=1; break; fi
+    sleep 1
+  done
+  echo "version.json: $vbody"
+  for i in 1 2 3; do
+    jbody="$(curl -sS --max-time 15 "$BASE""ver.js?t=$(date +%s)" 2>/dev/null || true)"
+    if [[ "$jbody" == "window.TOA_VERSION=\"$VER\";" ]]; then ok_j=1; break; fi
+    sleep 1
+  done
+  echo "ver.js: $jbody"
+  [[ $ok_v -eq 1 ]] || { echo "FAIL: version.json does not report v=$VER" >&2; return 1; }
+  [[ $ok_j -eq 1 ]] || { echo "FAIL: ver.js does not report $VER" >&2; return 1; }
+}
+check_version
 echo "OK: deployed v$VER"

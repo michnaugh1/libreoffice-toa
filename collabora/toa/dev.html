@@ -29,6 +29,9 @@
 <button id="b9">jumpToMark(name)</button>
 <button id="b10">insertTable (3 sample paragraphs)</button>
 <button id="seed">Seed 24 test citations (REPLACES TOA_DATA — test docs only)</button>
+<button id="sel">Selection listener test (20 s)</button>
+<button id="undoprobe">Undo stack probe</button>
+<button id="undoonce">API undo once</button>
 <div class="row"><button id="copy">Copy log</button><button id="clear">Clear log</button></div>
 <pre id="out">Log appears here.</pre>
 <script type="module">
@@ -138,6 +141,37 @@
       return { marked, defs: Object.keys(data.citation_defs).length };
     });
   };
+
+  $('sel').onclick = () => {
+    let n = 0;
+    try {
+      cool.document.onSelectionChanged = () => { n++; say('selectionChanged #' + n + ' at ' + new Date().toLocaleTimeString()); };
+      say('listening\u2026');
+    } catch (e) { say('assigning onSelectionChanged FAILED: ' + ((e && (e.stack || e.message)) || e)); return; }
+    setTimeout(() => {
+      try { cool.document.onSelectionChanged = null; } catch (e) { say('reset FAILED: ' + ((e && (e.stack || e.message)) || e)); }
+      say('selection listener done; total events: ' + n);
+    }, 20000);
+  };
+
+  function remoteUndoProbe(C, doUndo) {
+    const out = {};
+    let um = null;
+    try {
+      const desktop = uno.idl.com.sun.star.frame.Desktop.create(uno.componentContext);
+      um = desktop.getCurrentFrame().getController().getModel().getUndoManager();
+      out.hasUM = !!um;
+    } catch (e) { out.hasUM = 'error: ' + e.Message; return out; }
+    if (doUndo) {
+      try { um.undo(); out.undone = true; } catch (e) { out.undone = 'error: ' + e.Message; }
+    }
+    try { out.isUndoPossible = um.isUndoPossible(); } catch (e) { out.isUndoPossible = 'error: ' + e.Message; }
+    try { out.currentTitle = um.getCurrentUndoActionTitle(); } catch (e) { out.currentTitle = 'error: ' + e.Message; }
+    try { out.allTitles = Array.from(um.getAllUndoActionTitles()); } catch (e) { out.allTitles = 'error: ' + e.Message; }
+    return out;
+  }
+  $('undoprobe').onclick = () => run('undo probe', () => cool.callRemote(remoteUndoProbe, ops.C, false));
+  $('undoonce').onclick = () => run('API undo once', () => cool.callRemote(remoteUndoProbe, ops.C, true));
   $('clear').onclick = () => { log.length = 0; out.textContent = 'Log cleared.'; };
   $('copy').onclick = () => {
     if (navigator.clipboard) navigator.clipboard.writeText(log.join('\n')).then(() => say('(log copied)'), () => say('(copy blocked)'));

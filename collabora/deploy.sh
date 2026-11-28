@@ -34,7 +34,7 @@ http_code() { curl -sS --max-time 15 -o /dev/null -w '%{http_code}' "$1" 2>/dev/
 
 echo "== rsync"
 "${SSH[@]}" "$HOST" "mkdir -p ${REMOTE_DIR}v$VER"
-rsync -a --delete -e "$RSH" --exclude=/index.html --exclude=/manifest.json --exclude=/version.json --exclude=/ver.js \
+rsync -a --delete -e "$RSH" --exclude=dev.html --exclude=/index.html --exclude=/manifest.json --exclude=/version.json --exclude=/ver.js \
   "$HERE/toa/" "$HOST:${REMOTE_DIR}v$VER/"
 # rsync -a copies the source dir's mtime; make the new dir the newest.
 "${SSH[@]}" "$HOST" "touch ${REMOTE_DIR}v$VER"

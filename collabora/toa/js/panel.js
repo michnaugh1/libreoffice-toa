@@ -103,7 +103,6 @@ function render() {
   renderCursor($('cursor-row'), $('cursor-label'), cursorText());
   renderHighlights();
   syncButtons();
-  renderDiag();
 }
 
 // Pages are only computed on demand (it moves the view cursor); reuse the last known
@@ -585,14 +584,6 @@ const handlers = {
   },
 };
 
-// TEMPORARY diagnostic counters (Task 11 removes them).
-const diagCount = { events: 0, polls: 0 };
-function renderDiag() {
-  const c = state.classified;
-  const drift = c ? `${c.copies.length}/${c.orphans.length}/${c.stale.length}/${(c.unmarked || []).length}` : '-';
-  $('cursor-diag').textContent = `events: ${diagCount.events} · polls: ${diagCount.polls} · last: ${cursorText() || 'none'} · drift c/o/s/u: ${drift}`;
-}
-
 // Fallback for a selection listener that never fires: cheap poll of just the cursor's mark name.
 let pollInFlight = false;
 async function pollCursor() {
@@ -602,7 +593,6 @@ async function pollCursor() {
   const ticket = readGate.start();
   try {
     const name = await readCursorMark();
-    diagCount.polls++;
     if (!readGate.accept(ticket)) return;
     const act = pollAction({ current: state.cursorMarkName, next: name, linkedNames: state.classified.linked.map((l) => l.name) });
     if (act === 'render') {
@@ -613,7 +603,6 @@ async function pollCursor() {
     }
   } catch (e) { /* best effort */ } finally {
     pollInFlight = false;
-    renderDiag();
   }
 }
 
@@ -641,18 +630,17 @@ function init() {
   // so the debounced selection handler does a full list + cursor refresh from one read. The listener
   // is assigned only after the first refresh succeeds (assigning during init was lost on device),
   // and re-assigned once more after 2 s if no event has arrived. A poll covers a dead listener.
+  let gotEvent = false;
   const onCursor = debounce(async () => {
     await refresh({ withPages: false, quiet: true });
-    diagCount.events++;
-    renderDiag();
+    gotEvent = true;
   }, 400);
   const attach = () => { try { window.cool.document.onSelectionChanged = onCursor; } catch (e) { /* best-effort */ } };
-  renderDiag();
   setInterval(pollCursor, 1500);
   refresh().then((ok) => {
     if (ok === false) return;
     attach();
-    setTimeout(() => { if (diagCount.events === 0) attach(); }, 2000);
+    setTimeout(() => { if (!gotEvent) attach(); }, 2000);
   });
 }
 

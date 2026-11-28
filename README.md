@@ -82,6 +82,43 @@ Choose **TOA → Toggle Citation Highlights** to show or hide the light-blue mar
 
 Choose **TOA → Manage Categories…** to add, remove, or reorder custom categories. Custom categories are saved in the document and appear after the six standard ones in the TOA.
 
+## Collabora Online / iPad
+
+### What it is
+
+A sidebar panel for Collabora Online (as used in Nextcloud), so you can mark citations and build a Table of Authorities from an iPad or any browser. It offers all six commands (Mark, Edit, Remove, Manage categories, Build table, Toggle highlights), plus Undo and a "Needs attention" list. Documents are fully interoperable with the desktop extension: citation data (`TOA_DATA`), `TOA_<id>` bookmarks, and the highlight style use the same format, so you can mark on the iPad and build on the desktop, or the reverse.
+
+Everything runs on your own server. The panel makes no external requests; document content never leaves the Collabora/Nextcloud machine.
+
+### Requirements
+
+- Collabora Online (CODE) 26.04 or later with experimental features enabled. The extension framework is experimental, and its API may change in later Collabora releases.
+- The document must be opened editable (extensions are not loaded for read-only documents or ones with copy/export/print disabled).
+
+### Install / deploy
+
+1. Mount the extension into the Collabora container (docker-compose):
+   - `./collabora/extensions/toa` to `/usr/share/coolwsd/browser/dist/extensions/toa:ro`
+   - `./collabora/extensions/index.json` to `/usr/share/coolwsd/browser/dist/extensions/index.json:ro`, containing `["toa"]`
+2. From the repo, run `collabora/deploy.sh`. It runs the tests, rsyncs the files to the server, restarts the Collabora container, waits for it to be healthy, and verifies over HTTPS. Edit the host and paths at the top of the script for your setup.
+3. A deploy restarts Collabora (about 30 seconds); open documents reconnect afterwards.
+
+Layout and why: Collabora serves extension files with a year-long cache, so deploys never overwrite files in place. Each deploy publishes the real files into `extensions/toa/v<version>/` behind a permanent loader (`index.html`) that reads `version.json` / `ver.js` and loads the matching versioned panel (`panel.html`). The three newest versions are kept. `dev.html` (developer checks) stays in the repo but is never published.
+
+### Opening the panel
+
+Open a document in Nextcloud, then choose **Extensions menu > Table of Authorities**.
+
+### Differences from desktop and known limitations
+
+- The toolbar Undo cannot undo TOA actions. Use the panel's Undo, which is session-only (it does not survive closing the document).
+- Copy/paste in Collabora keeps the highlight but drops the citation bookmark. Such text appears under Needs attention, where you can Link it to a citation or Unmark it.
+- Saving as `.docx` from desktop LibreOffice clears the highlight style. The panel notices and offers "Tap to restore".
+- Page numbers follow the pagination of the editor that builds the table. Build the final TOA in the editor that produces the final PDF.
+- There is no in-place table rebuild: building a second table warns you instead of replacing the first.
+- A "legacy UNO API" banner may appear once when the panel first loads. It is harmless.
+- Only body text is scanned for highlighted-but-unmarked text; tables, headers, footers, and footnotes are not.
+
 ## Building from source
 
 ```bash

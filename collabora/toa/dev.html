@@ -30,6 +30,8 @@
 <button id="b10">insertTable (3 sample paragraphs)</button>
 <button id="seed">Seed 24 test citations (REPLACES TOA_DATA — test docs only)</button>
 <button id="sel">Selection listener test (20 s)</button>
+<button id="lb">Listener test B (modified + selection, 20 s)</button>
+<button id="lc">Listener test C (selection first, then modified, 20 s)</button>
 <button id="undoprobe">Undo stack probe</button>
 <button id="undoonce">API undo once</button>
 <div class="row"><button id="copy">Copy log</button><button id="clear">Clear log</button></div>
@@ -172,6 +174,26 @@
   }
   $('undoprobe').onclick = () => run('undo probe', () => cool.callRemote(remoteUndoProbe, ops.C, false));
   $('undoonce').onclick = () => run('API undo once', () => cool.callRemote(remoteUndoProbe, ops.C, true));
+
+  const dualTest = (label, order) => {
+    let nm2 = 0, ns = 0;
+    say('listening (' + label + ')\u2026');
+    const assign = {
+      modified: () => { cool.document.onModified = () => { nm2++; say('modified #' + nm2 + ' at ' + new Date().toLocaleTimeString()); }; },
+      selection: () => { cool.document.onSelectionChanged = () => { ns++; say('selection #' + ns + ' at ' + new Date().toLocaleTimeString()); }; },
+    };
+    for (const k of order) {
+      try { assign[k](); say('assigned ' + k + ' OK'); } catch (e) { say('assigning ' + k + ' FAILED: ' + ((e && (e.stack || e.message)) || e)); }
+    }
+    setTimeout(() => {
+      for (const [k, prop] of [['modified', 'onModified'], ['selection', 'onSelectionChanged']]) {
+        try { cool.document[prop] = null; } catch (e) { say('reset ' + k + ' FAILED: ' + ((e && (e.stack || e.message)) || e)); }
+      }
+      say('test ' + label + ' done; modified=' + nm2 + ' selection=' + ns);
+    }, 20000);
+  };
+  $('lb').onclick = () => dualTest('both: modified first', ['modified', 'selection']);
+  $('lc').onclick = () => dualTest('both: selection first', ['selection', 'modified']);
   $('clear').onclick = () => { log.length = 0; out.textContent = 'Log cleared.'; };
   $('copy').onclick = () => {
     if (navigator.clipboard) navigator.clipboard.writeText(log.join('\n')).then(() => say('(log copied)'), () => say('(copy blocked)'));

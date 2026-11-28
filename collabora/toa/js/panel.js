@@ -4,8 +4,17 @@ import { buildTableParagraphs } from './toa-layout.js';
 import { parseToaData, serializeToaData, DEFAULT_PASSIM_THRESHOLD, newId, bookmarkName, newDef, editDef, addMark, removeMark, allCategories } from './model.js';
 import { openDialog } from './dialog-io.js';
 import { classifyBookmarks, driftCount, panelGroups, matchDefForText } from './drift.js';
-import { debounce, parseErrorStatus, truncate, unwrapDialogResult, validateMarkResult, otherMarksCount, removeMessage, hintVisible, toggleLabel, createReadGate, WORD_SAVE_HINT, parseThreshold, pagesByMarkId, driftWarning, builtMessage, DUPLICATE_TABLE_MESSAGE, NO_MARKS_STATUS, NO_PAGES_STATUS, createUndoStack, undoButtonState, undoRefusedMessage, undidMessage, undoDataFailedMessage, canUndo, shouldPoll, pollAction } from './panel-util.js';
-import { renderList, renderAttention, renderCursor } from './panel-view.js';
+import { debounce, parseErrorStatus, truncate, unwrapDialogResult, validateMarkResult, otherMarksCount, removeMessage, hintVisible, toggleLabel, createReadGate, viewSignature, WORD_SAVE_HINT, parseThreshold, pagesByMarkId, driftWarning, builtMessage, DUPLICATE_TABLE_MESSAGE, NO_MARKS_STATUS, NO_PAGES_STATUS, createUndoStack, undoButtonState, undoRefusedMessage, undidMessage, undoDataFailedMessage, canUndo, shouldPoll, pollAction } from './panel-util.js';
+import { renderList, renderAttention, renderCursor as renderCursorRaw } from './panel-view.js';
+
+// Skip DOM replacement when the view-model signature is unchanged.
+const lastSig = { list: null, attention: null, cursor: null };
+function renderCursor(row, label, text) {
+  const sig = viewSignature(text);
+  if (sig === lastSig.cursor) return;
+  lastSig.cursor = sig;
+  renderCursorRaw(row, label, text);
+}
 import { addCategory, usageCounts, driftItems } from './categories.js';
 import { DEFAULT_CATEGORIES, emptyData } from './model.js';
 
@@ -70,6 +79,8 @@ function cursorText() {
 function render() {
   if (state.parseError) {
     $('list').replaceChildren();
+    lastSig.list = null;
+    lastSig.attention = null;
     renderAttention($('attention'), [], false, handlers);
     renderCursor($('cursor-row'), $('cursor-label'), '');
     renderHighlights();
@@ -83,8 +94,12 @@ function render() {
     ui.catsInit = true;
   }
   const filtering = ui.filter.trim() !== '';
-  renderList($('list'), groups, filtering ? { openCats: new Set(groups.map((g) => g.category)), openDefs: new Set(groups.flatMap((g) => g.defs.map((d) => d.defId))) } : ui, handlers);
-  renderAttention($('attention'), driftItems(state.classified, state.data), ui.attOpen, handlers);
+  const listUi = filtering ? { openCats: new Set(groups.map((g) => g.category)), openDefs: new Set(groups.flatMap((g) => g.defs.map((d) => d.defId))) } : ui;
+  const listSig = viewSignature({ groups, openCats: listUi.openCats, openDefs: listUi.openDefs });
+  if (listSig !== lastSig.list) { lastSig.list = listSig; renderList($('list'), groups, listUi, handlers); }
+  const att = driftItems(state.classified, state.data);
+  const attSig = viewSignature({ att, open: ui.attOpen });
+  if (attSig !== lastSig.attention) { lastSig.attention = attSig; renderAttention($('attention'), att, ui.attOpen, handlers); }
   renderCursor($('cursor-row'), $('cursor-label'), cursorText());
   renderHighlights();
   syncButtons();
@@ -382,7 +397,7 @@ async function findDrift(kind, key) {
 }
 
 const pickDef = (data, text, title) => runDialog(
-  { mode: 'mark', selectedText: text, categories: allCategories(data),
+  { mode: 'mark', selectedText: text, purpose: 'link', linkText: text, categories: allCategories(data),
     defs: Object.entries(data.citation_defs).map(([defId, d]) => ({ defId, ...d })) },
   { title, width: 420, height: 380 });
 
@@ -484,7 +499,7 @@ async function fixUnmarked(item, fixId) {
   const movedMsg = 'The text moved while working; nothing was changed. Try again.';
   if (fixId === 'link') {
     const pre = matchDefForText(linked, run.text);
-    const res = await runDialog({ mode: 'mark', selectedText: run.text, categories: allCategories(data), preselectDefId: pre,
+    const res = await runDialog({ mode: 'mark', selectedText: run.text, purpose: 'link', linkText: run.text, categories: allCategories(data), preselectDefId: pre,
       defs: Object.entries(data.citation_defs).map(([defId, d]) => ({ defId, ...d })) },
       { title: 'Link Highlighted Text', width: 420, height: 380 });
     if (!res) return;

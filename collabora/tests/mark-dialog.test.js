@@ -40,3 +40,9 @@ test('fieldsFor: new defaults to selected text + first category; def fills its o
   assert.deepEqual(fieldsFor({ selectedText: 'Sel', categories: ['Cases'], initial: { long_form: 'L', short_form: 'S', category: 'Gone' } }),
     { long_form: 'L', short_form: 'S', category: 'Gone' });
 });
+
+import { linkingLine, suggestionLine } from '../toa/js/mark-dialog.js';
+test('link dialog lines', () => {
+  assert.equal(linkingLine('prevent'), 'Linking: “prevent”');
+  assert.match(suggestionLine('Test Case 3'), /^Suggested citation: Test Case 3 — matches an existing mark/);
+});

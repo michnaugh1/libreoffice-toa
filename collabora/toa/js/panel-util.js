@@ -176,3 +176,9 @@ export function pollAction({ current, next, linkedNames }) {
   if (b === null) return 'render';
   return (linkedNames || []).includes(b) ? 'render' : 'refresh';
 }
+
+// Cheap content signature of a view-model; renders are skipped while it is unchanged so rows
+// never get replaced under the user's finger. Sets are serialized as sorted arrays.
+export function viewSignature(model) {
+  return JSON.stringify(model, (k, v) => (v instanceof Set ? [...v].sort() : v));
+}

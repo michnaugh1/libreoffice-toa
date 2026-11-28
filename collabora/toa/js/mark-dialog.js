@@ -30,3 +30,11 @@ export function fieldsFor({ selectedText, categories, def, initial }) {
   if (src) return { long_form: src.long_form, short_form: src.short_form, category: src.category };
   return { long_form: selectedText, short_form: selectedText, category: categories[0] };
 }
+
+export function linkingLine(text) {
+  return `Linking: “${String(text ?? '')}”`;
+}
+
+export function suggestionLine(shortForm) {
+  return `Suggested citation: ${shortForm} — matches an existing mark with the same text. Change it if this isn't the right authority.`;
+}

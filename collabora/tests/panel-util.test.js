@@ -234,3 +234,16 @@ test('pollAction: none / render / refresh', () => {
   assert.equal(pollAction({ current: 'TOA_a', next: 'TOA_b', linkedNames }), 'render');
   assert.equal(pollAction({ current: null, next: 'TOA_z', linkedNames }), 'refresh');
 });
+
+import { viewSignature } from '../toa/js/panel-util.js';
+test('viewSignature is stable and sensitive to content', () => {
+  const m = () => ({ groups: [{ category: 'Cases', defs: [{ marks: [{ page: 3, text: 'a' }] }] }], openCats: new Set(['b', 'a']) });
+  assert.equal(viewSignature(m()), viewSignature(m()));
+  const p = m(); p.groups[0].defs[0].marks[0].page = 4;
+  assert.notEqual(viewSignature(p), viewSignature(m()));
+  const t = m(); t.groups[0].defs[0].marks[0].text = 'b';
+  assert.notEqual(viewSignature(t), viewSignature(m()));
+  const o = m(); o.openCats.add('c');
+  assert.notEqual(viewSignature(o), viewSignature(m()));
+  assert.equal(viewSignature({ s: new Set(['b', 'a']) }), viewSignature({ s: new Set(['a', 'b']) }));
+});

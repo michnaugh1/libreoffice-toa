@@ -6,10 +6,18 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"   # .../collabora
-HOST="ubuntu-nuc.tailc327bd.ts.net"
-REMOTE_DIR="Dev/nextcloud/collabora/extensions/toa/"
-CONTAINER="nextcloud-collabora"
-URL="https://nextcloud.tailc327bd.ts.net:8443/browser/dist/extensions/toa/manifest.json"
+
+# Server details live in collabora/deploy.env (git-ignored; copy deploy.env.example).
+# Values there (or in the environment) override these defaults.
+[[ -f "$HERE/deploy.env" ]] && source "$HERE/deploy.env"
+HOST="${TOA_DEPLOY_HOST:-}"                     # ssh host running the Collabora container
+REMOTE_DIR="${TOA_REMOTE_DIR:-Dev/nextcloud/collabora/extensions/toa/}"   # relative to the ssh home
+CONTAINER="${TOA_CONTAINER:-nextcloud-collabora}"
+URL="${TOA_COLLABORA_URL:-}"                    # https://<collabora-host>/browser/dist/extensions/toa/manifest.json
+if [[ -z "$HOST" || -z "$URL" ]]; then
+  echo "deploy.sh: set TOA_DEPLOY_HOST and TOA_COLLABORA_URL in collabora/deploy.env (see deploy.env.example)" >&2
+  exit 2
+fi
 BASE="${URL%manifest.json}"
 SSH=(ssh -o BatchMode=yes)
 RSH="ssh -o BatchMode=yes"

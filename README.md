@@ -100,7 +100,7 @@ Everything runs on your own server. The panel makes no external requests; docume
 1. Mount the extension into the Collabora container (docker-compose):
    - `./collabora/extensions/toa` to `/usr/share/coolwsd/browser/dist/extensions/toa:ro`
    - `./collabora/extensions/index.json` to `/usr/share/coolwsd/browser/dist/extensions/index.json:ro`, containing `["toa"]`
-2. From the repo, run `collabora/deploy.sh`. It runs the tests, rsyncs the files to the server, restarts the Collabora container, waits for it to be healthy, and verifies over HTTPS. Edit the host and paths at the top of the script for your setup.
+2. From the repo, run `collabora/deploy.sh`. It runs the tests, rsyncs the files to the server, restarts the Collabora container, waits for it to be healthy, and verifies over HTTPS. Put your server details in `collabora/deploy.env` (copy `collabora/deploy.env.example`; the file is git-ignored so private host names stay out of the repository).
 3. A deploy restarts Collabora (about 30 seconds); open documents reconnect afterwards.
 
 Layout and why: Collabora serves extension files with a 128-day cache, so deploys never overwrite files in place. Each deploy publishes the real files into `extensions/toa/v<version>/` behind a permanent loader (`index.html`) that reads `version.json` / `ver.js` and loads the matching versioned panel (`panel.html`). The three newest versions are kept. `dev.html` (developer checks) stays in the repo but is never published.

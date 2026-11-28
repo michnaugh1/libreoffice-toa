@@ -163,3 +163,16 @@ export function canUndo({ entry, currentDepth, currentTitle, currentRaw }) {
   }
   return { ok: true };
 }
+
+// ---- Cursor poll ----
+export const shouldPoll = ({ visible, busy, inFlight }) => !!visible && !busy && !inFlight;
+
+// What to do when a poll read `next` while the panel shows `current`:
+// 'none' (same), 'render' (just redraw the row from cached data), 'refresh' (unknown mark: quiet refresh).
+export function pollAction({ current, next, linkedNames }) {
+  const a = current || null;
+  const b = next || null;
+  if (a === b) return 'none';
+  if (b === null) return 'render';
+  return (linkedNames || []).includes(b) ? 'render' : 'refresh';
+}

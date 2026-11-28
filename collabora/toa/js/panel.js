@@ -1,10 +1,10 @@
 // Persistent TOA panel: state, refresh cycle, wiring. Later tasks add command handlers here.
-import { readState, jumpToMark, markSelection, removeMarkBookmark, renameBookmark, writeData, setHighlight, insertTable, undoLast, undoDepth } from './uno-ops.js';
+import { readState, jumpToMark, markSelection, removeMarkBookmark, renameBookmark, writeData, setHighlight, insertTable, undoLast, undoDepth, readCursorMark } from './uno-ops.js';
 import { buildTableParagraphs } from './toa-layout.js';
 import { parseToaData, serializeToaData, DEFAULT_PASSIM_THRESHOLD, newId, bookmarkName, newDef, editDef, addMark, removeMark, allCategories } from './model.js';
 import { openDialog } from './dialog-io.js';
 import { classifyBookmarks, driftCount, panelGroups } from './drift.js';
-import { debounce, parseErrorStatus, truncate, unwrapDialogResult, validateMarkResult, otherMarksCount, removeMessage, hintVisible, toggleLabel, createReadGate, WORD_SAVE_HINT, parseThreshold, pagesByMarkId, driftWarning, builtMessage, DUPLICATE_TABLE_MESSAGE, NO_MARKS_STATUS, NO_PAGES_STATUS, createUndoStack, undoButtonState, undoRefusedMessage, undidMessage, undoDataFailedMessage, canUndo } from './panel-util.js';
+import { debounce, parseErrorStatus, truncate, unwrapDialogResult, validateMarkResult, otherMarksCount, removeMessage, hintVisible, toggleLabel, createReadGate, WORD_SAVE_HINT, parseThreshold, pagesByMarkId, driftWarning, builtMessage, DUPLICATE_TABLE_MESSAGE, NO_MARKS_STATUS, NO_PAGES_STATUS, createUndoStack, undoButtonState, undoRefusedMessage, undidMessage, undoDataFailedMessage, canUndo, shouldPoll, pollAction } from './panel-util.js';
 import { renderList, renderAttention, renderCursor } from './panel-view.js';
 import { addCategory, usageCounts, driftItems } from './categories.js';
 import { DEFAULT_CATEGORIES, emptyData } from './model.js';
@@ -113,7 +113,7 @@ export async function refresh({ withPages = false, quiet = false } = {}) {
     if (quiet) {
       if (readGate.accept(ticket)) { state.cursorMarkName = null; renderCursor($('cursor-row'), $('cursor-label'), ''); }
     } else setStatus(`Could not read the document: ${e && e.message ? e.message : e}`, 'error');
-    return;
+    return false;
   }
   if (mine !== seq) return; // a newer refresh superseded this one
   mergePages(rs, withPages);
@@ -125,6 +125,7 @@ export async function refresh({ withPages = false, quiet = false } = {}) {
   state.classified = error ? null : classifyBookmarks(data, rs.bookmarks);
   if (!quiet && !error && $('status').className === 'error') setStatus('');
   render();
+  return true;
 }
 
 const errText = (e) => (e && e.message ? e.message : String(e));
@@ -491,7 +492,35 @@ const handlers = {
   },
 };
 
-let cursorUpdates = 0; // TEMPORARY diagnostic counter (Task 11 removes it)
+// TEMPORARY diagnostic counters (Task 11 removes them).
+const diagCount = { events: 0, polls: 0 };
+function renderDiag() {
+  $('cursor-diag').textContent = `events: ${diagCount.events} · polls: ${diagCount.polls} · last: ${cursorText() || 'none'}`;
+}
+
+// Fallback for a selection listener that never fires: cheap poll of just the cursor's mark name.
+let pollInFlight = false;
+async function pollCursor() {
+  if (!shouldPoll({ visible: document.visibilityState === 'visible', busy, inFlight: pollInFlight })) return;
+  if (!state.data || !state.classified) return;
+  pollInFlight = true;
+  const ticket = readGate.start();
+  try {
+    const name = await readCursorMark();
+    diagCount.polls++;
+    if (!readGate.accept(ticket)) return;
+    const act = pollAction({ current: state.cursorMarkName, next: name, linkedNames: state.classified.linked.map((l) => l.name) });
+    if (act === 'render') {
+      state.cursorMarkName = name || null;
+      renderCursor($('cursor-row'), $('cursor-label'), cursorText());
+    } else if (act === 'refresh') {
+      await refresh({ withPages: false, quiet: true });
+    }
+  } catch (e) { /* best effort */ } finally {
+    pollInFlight = false;
+    renderDiag();
+  }
+}
 
 function init() {
   $('btn-mark').onclick = () => guarded(markCitation);
@@ -514,18 +543,22 @@ function init() {
   $('hint').onclick = () => guarded(toggleHighlights);
   $('filter').addEventListener('input', (e) => { ui.filter = e.target.value; if (state.data) render(); });
   // onModified never fires on this Collabora build; onSelectionChanged does (also after edits),
-  // so the debounced selection handler does a full list + cursor refresh from one read.
+  // so the debounced selection handler does a full list + cursor refresh from one read. The listener
+  // is assigned only after the first refresh succeeds (assigning during init was lost on device),
+  // and re-assigned once more after 2 s if no event has arrived. A poll covers a dead listener.
   const onCursor = debounce(async () => {
     await refresh({ withPages: false, quiet: true });
-    // TEMPORARY diagnostic (Task 11 removes it).
-    cursorUpdates++;
-    const text = cursorText();
-    $('cursor-diag').textContent = `cursor updates: ${cursorUpdates} · last: ${text || 'none'}`;
+    diagCount.events++;
+    renderDiag();
   }, 400);
-  try {
-    window.cool.document.onSelectionChanged = onCursor;
-  } catch (e) { /* best-effort */ }
-  refresh();
+  const attach = () => { try { window.cool.document.onSelectionChanged = onCursor; } catch (e) { /* best-effort */ } };
+  renderDiag();
+  setInterval(pollCursor, 1500);
+  refresh().then((ok) => {
+    if (ok === false) return;
+    attach();
+    setTimeout(() => { if (diagCount.events === 0) attach(); }, 2000);
+  });
 }
 
 init();

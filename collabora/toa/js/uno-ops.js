@@ -282,6 +282,24 @@ function remoteSetHighlight(C, on) {
   }
 }
 
+function remoteReadCursorMark(C) {
+  const desktop = uno.idl.com.sun.star.frame.Desktop.create(uno.componentContext);
+  const ctrl = desktop.getCurrentFrame().getController();
+  const model = ctrl.getModel();
+  const text = model.getText();
+  const vc = ctrl.getViewCursor();
+  const bms = model.getBookmarks();
+  const names = Array.from(bms.getElementNames())
+    .filter((n) => n.indexOf(C.PREFIX) === 0 && n !== C.TABLE);
+  for (const name of names) {
+    try {
+      const anchor = bms.getByName(name).getAnchor();
+      if (text.compareRegionStarts(anchor, vc) >= 0 && text.compareRegionEnds(anchor, vc) <= 0) return name;
+    } catch (e) { /* skip */ }
+  }
+  return null;
+}
+
 function remoteUndoDepth(C) {
   const desktop = uno.idl.com.sun.star.frame.Desktop.create(uno.componentContext);
   const model = desktop.getCurrentFrame().getController().getModel();
@@ -445,3 +463,4 @@ export const jumpToMark = (name) => call(remoteJumpToMark, name);
 export const insertTable = (paragraphs) => call(remoteInsertTable, paragraphs);
 export const undoDepth = () => call(remoteUndoDepth);
 export const undoLast = (expectedTitle, expectedDepth) => call(remoteUndoLast, String(expectedTitle), expectedDepth);
+export const readCursorMark = () => call(remoteReadCursorMark);

@@ -216,3 +216,21 @@ test('undo messages by reason', () => {
   assert.match(undoRefusedMessage('A'), /document has changed/);
   assert.doesNotMatch(undoDataFailedMessage('e', false), /undone/);
 });
+
+import { shouldPoll, pollAction } from '../toa/js/panel-util.js';
+
+test('shouldPoll needs visible, not busy, not in flight', () => {
+  assert.equal(shouldPoll({ visible: true, busy: false, inFlight: false }), true);
+  assert.equal(shouldPoll({ visible: false, busy: false, inFlight: false }), false);
+  assert.equal(shouldPoll({ visible: true, busy: true, inFlight: false }), false);
+  assert.equal(shouldPoll({ visible: true, busy: false, inFlight: true }), false);
+});
+
+test('pollAction: none / render / refresh', () => {
+  const linkedNames = ['TOA_a', 'TOA_b'];
+  assert.equal(pollAction({ current: 'TOA_a', next: 'TOA_a', linkedNames }), 'none');
+  assert.equal(pollAction({ current: null, next: undefined, linkedNames }), 'none');
+  assert.equal(pollAction({ current: 'TOA_a', next: null, linkedNames }), 'render');
+  assert.equal(pollAction({ current: 'TOA_a', next: 'TOA_b', linkedNames }), 'render');
+  assert.equal(pollAction({ current: null, next: 'TOA_z', linkedNames }), 'refresh');
+});

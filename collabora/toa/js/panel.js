@@ -15,7 +15,7 @@ function renderCursor(row, label, text) {
   lastSig.cursor = sig;
   renderCursorRaw(row, label, text);
 }
-import { addCategory, usageCounts, driftItems } from './categories.js';
+import { normalizeCategories, usageCounts, driftItems } from './categories.js';
 import { DEFAULT_CATEGORIES, emptyData } from './model.js';
 
 export const state = { data: null, parseError: null, classified: null, readState: null, cursorMarkName: null };
@@ -94,8 +94,8 @@ function render() {
     ui.catsInit = true;
   }
   const filtering = ui.filter.trim() !== '';
-  const listUi = filtering ? { openCats: new Set(groups.map((g) => g.category)), openDefs: new Set(groups.flatMap((g) => g.defs.map((d) => d.defId))) } : ui;
-  const listSig = viewSignature({ groups, openCats: listUi.openCats, openDefs: listUi.openDefs });
+  const listUi = filtering ? { filtering, openCats: new Set(groups.map((g) => g.category)), openDefs: new Set(groups.flatMap((g) => g.defs.map((d) => d.defId))) } : { ...ui, filtering };
+  const listSig = viewSignature({ filtering, groups, openCats: listUi.openCats, openDefs: listUi.openDefs });
   if (listSig !== lastSig.list) { lastSig.list = listSig; renderList($('list'), groups, listUi, handlers); }
   const att = driftItems(state.classified, state.data);
   const attSig = viewSignature({ att, open: ui.attOpen });
@@ -116,6 +116,7 @@ function mergePages(rs, withPages) {
 }
 
 let seq = 0;
+let onFirstRead = null; // run once after the first successful read, whenever that happens
 let lastScanAt = 0;
 let lastUnmarked = [];
 const SCAN_EVERY_MS = 5000;
@@ -147,6 +148,7 @@ export async function refresh({ withPages = false, quiet = false } = {}) {
   state.classified = error ? null : classifyBookmarks(data, rs.bookmarks, rs.unmarked);
   if (!quiet && !error && $('status').className === 'error') setStatus('');
   render();
+  if (onFirstRead) { const f = onFirstRead; onFirstRead = null; f(); }
   return true;
 }
 
@@ -162,7 +164,13 @@ async function freshData(scan = false) {
 let busy = false;
 async function guarded(fn) {
   if (busy) return;
-  if (!canWrite()) { setStatus('Citation data is damaged; fix TOA_DATA before editing.', 'error'); return; }
+  if (!canWrite()) {
+    if (state.data === null && !state.parseError) { // never read the document yet: not damage
+      setStatus("Couldn't read the document yet — retrying…", 'error');
+      refresh().then((ok) => { if (ok === true && canWrite()) setStatus(''); });
+    } else setStatus('Citation data is damaged; fix TOA_DATA before editing.', 'error');
+    return;
+  }
   busy = true;
   try { await fn(); } catch (e) { setStatus(`Failed: ${errText(e)}`, 'error'); } finally { busy = false; }
 }
@@ -283,10 +291,10 @@ async function removeCitation(markName) {
   if (g.error) { setStatus(parseErrorStatus(g.error), 'error'); return; }
   const markId = hit.markId;
   if (!Object.prototype.hasOwnProperty.call(g.data.citation_marks, markId)) {
-    setStatus('That mark no longer exists.', 'error'); await refresh(); return;
+    await refresh(); setStatus('That mark no longer exists.', 'error'); return;
   }
   const removed = await removeMarkBookmark(markName);
-  if (!removed) { setStatus('That mark is no longer in the document.', 'error'); await refresh(); return; }
+  if (!removed) { await refresh(); setStatus('That mark is no longer in the document.', 'error'); return; }
   try {
     removeMark(g.data, markId);
     await writeData(serializeToaData(g.data));
@@ -338,14 +346,12 @@ async function buildTable() {
   const { data, error } = parseToaData(rs.toaDataRaw);
   if (error) { setStatus(parseErrorStatus(error), 'error'); return; }
   const linked = classifyBookmarks(data, rs.bookmarks).linked;
-  const { paragraphs, unresolved } = buildTableParagraphs(data, pagesByMarkId(linked), threshold);
+  const { paragraphs, unresolved } = buildTableParagraphs(data, pagesByMarkId(linked), threshold, new Set(linked.map((l) => l.markId)));
   if (paragraphs.length === 0) {
     setStatus(unresolved.length ? NO_PAGES_STATUS : NO_MARKS_STATUS, 'error');
     return;
   }
-  data.passim_threshold = threshold;
   const beforeRaw = rs.toaDataRaw;
-  await writeData(serializeToaData(data));
   const r = await insertTable(paragraphs);
   if (!r || !r.ok) {
     await refresh();
@@ -353,6 +359,15 @@ async function buildTable() {
     return;
   }
   const entries = paragraphs.filter((p) => p.kind === 'entry').length;
+  if (data.passim_threshold !== threshold) { // same post-insert write/undo entry as the table
+    data.passim_threshold = threshold;
+    try { await writeData(serializeToaData(data)); } catch (e) {
+      await pushUndo('Build table', 'Insert Table of Authorities', beforeRaw);
+      await refresh();
+      setStatus(`Table inserted, but the passim threshold couldn't be saved (${errText(e)}).`, 'error');
+      return;
+    }
+  }
   await pushUndo('Build table', 'Insert Table of Authorities', beforeRaw);
   await refresh({ withPages: true });
   setStatus(builtMessage(entries, unresolved.length), unresolved.length ? 'error' : 'info');
@@ -366,12 +381,7 @@ async function manageCategories() {
     { title: 'Manage Categories', width: 420, height: 540 }, 'categories');
   if (!res) return;
   if (!Array.isArray(res)) { setStatus('Invalid category list; nothing was changed.', 'error'); return; }
-  let custom = [];
-  for (const c of res) {
-    const r = addCategory(DEFAULT_CATEGORIES, custom, c);
-    if (!r.ok) { setStatus(`Invalid category list (${r.error}); nothing was changed.`, 'error'); return; }
-    custom = r.custom;
-  }
+  const custom = normalizeCategories(DEFAULT_CATEGORIES, res);
   const f = await freshData();
   if (f.error) { setStatus(parseErrorStatus(f.error), 'error'); return; }
   f.data.custom_categories = custom;
@@ -391,7 +401,7 @@ async function findDrift(kind, key) {
   const c = classifyBookmarks(f.data, f.rs.bookmarks);
   const item = kind === 'stale' ? c.stale.find((s) => s.markId === key)
     : (kind === 'copy' ? c.copies : c.orphans).find((x) => x.name === key);
-  if (!item) { setStatus(NO_LONGER); await refresh(); return null; }
+  if (!item) { await refresh(); setStatus(NO_LONGER); return null; }
   return { data: f.data, item, raw: f.rs.toaDataRaw };
 }
 
@@ -425,7 +435,7 @@ async function attachMark({ name, markId, renameFirst, res }) {
     return true;
   } catch (e) {
     await refresh();
-    setStatus(`The mark was relinked but the citation data couldn't be saved (${errText(e)}). It will show as an unlinked mark.`, 'error');
+    setStatus(`The mark ${renameFirst ? 'was relinked but ' : 'is unchanged, but '}the citation data couldn't be saved (${errText(e)}). It will show as an unlinked mark.`, 'error');
     return false;
   }
 }
@@ -459,7 +469,7 @@ async function fixDrift(item, fixId) {
     const again = await findDrift(item.kind, cur.name);
     if (!again) return;
     const removed = await removeMarkBookmark(cur.name);
-    if (!removed) { setStatus('That mark is no longer in the document.', 'error'); await refresh(); return; }
+    if (!removed) { await refresh(); setStatus('That mark is no longer in the document.', 'error'); return; }
     if (cur.markId && has(again.data.citation_marks, cur.markId)) { // dangling data entry for this id
       try { removeMark(again.data, cur.markId); await writeData(serializeToaData(again.data)); } catch (e) {
         await refresh(); setStatus(`Mark removed, but the data couldn't be updated (${errText(e)}).`, 'error'); return;
@@ -486,8 +496,9 @@ async function findUnmarked(ref) {
   const f = await freshData(true);
   if (f.error) { setStatus(parseErrorStatus(f.error), 'error'); return null; }
   const c = classifyBookmarks(f.data, f.rs.bookmarks, f.rs.unmarked);
-  const run = c.unmarked.find((u) => u.paraIndex === ref.paraIndex && u.text === ref.text);
-  if (!run) { setStatus(NO_LONGER); await refresh(); return null; }
+  const same = c.unmarked.filter((u) => u.paraIndex === ref.paraIndex && u.text === ref.text);
+  const run = same.find((u) => u.start === ref.start) || same[0];
+  if (!run) { await refresh(); setStatus(NO_LONGER); return null; }
   return { data: f.data, run, raw: f.rs.toaDataRaw, linked: c.linked };
 }
 
@@ -510,8 +521,8 @@ async function fixUnmarked(item, fixId) {
     const before = again.raw;
     const m = await markRange(r.paraIndex, r.start, r.length, r.text, bookmarkName(id));
     if (!m || !m.ok) {
-      setStatus(m && m.reason === 'moved' ? movedMsg : `Could not mark: ${(m && (m.detail || m.reason)) || 'unknown'}`, 'error');
       await refresh();
+      setStatus(m && m.reason === 'moved' ? movedMsg : `Could not mark: ${(m && (m.detail || m.reason)) || 'unknown'}`, 'error');
       return;
     }
     try {
@@ -527,8 +538,12 @@ async function fixUnmarked(item, fixId) {
       await refresh();
       setStatus(`Linked to "${g.data.citation_defs[defId].short_form}".`);
     } catch (e) {
+      let rolled = false;
+      try { rolled = !!(await removeMarkBookmark(bookmarkName(id))); } catch (_) { /* reported below */ }
       await refresh();
-      setStatus(`The text was marked but the citation data couldn't be saved (${errText(e)}). It will show as an unlinked mark.`, 'error');
+      setStatus(rolled
+        ? `Couldn't save the citation data (${errText(e)}); the mark was rolled back. Try again.`
+        : `The text was marked but the citation data couldn't be saved (${errText(e)}). It will show as an unlinked mark.`, 'error');
     }
   } else if (fixId === 'unmark') {
     const ok = await runDialog({ title: 'Unmark', okLabel: 'Unmark',
@@ -540,8 +555,8 @@ async function fixUnmarked(item, fixId) {
     const r = again.run;
     const c = await clearRangeStyle(r.paraIndex, r.start, r.length, r.text);
     if (!c || !c.ok) {
-      setStatus(c && c.reason === 'moved' ? movedMsg : `Could not unmark: ${(c && (c.detail || c.reason)) || 'unknown'}`, 'error');
       await refresh();
+      setStatus(c && c.reason === 'moved' ? movedMsg : `Could not unmark: ${(c && (c.detail || c.reason)) || 'unknown'}`, 'error');
       return;
     }
     await pushUndo('Unmark', 'Remove Citation Mark', again.raw);
@@ -588,6 +603,11 @@ const handlers = {
 let pollInFlight = false;
 async function pollCursor() {
   if (!shouldPoll({ visible: document.visibilityState === 'visible', busy, inFlight: pollInFlight })) return;
+  if (state.data === null && !state.parseError) { // initial read never succeeded: keep trying
+    pollInFlight = true;
+    try { await refresh(); } finally { pollInFlight = false; }
+    return;
+  }
   if (!state.data || !state.classified) return;
   pollInFlight = true;
   const ticket = readGate.start();
@@ -607,6 +627,7 @@ async function pollCursor() {
 }
 
 function init() {
+  try { sessionStorage.removeItem('toa-dialog-input'); } catch (e) { /* storage unavailable */ }
   $('btn-mark').onclick = () => guarded(markCitation);
   $('btn-edit').onclick = () => guarded(async () => {
     const hit = await cursorLinkedNow();
@@ -637,11 +658,19 @@ function init() {
   }, 400);
   const attach = () => { try { window.cool.document.onSelectionChanged = onCursor; } catch (e) { /* best-effort */ } };
   setInterval(pollCursor, 1500);
-  refresh().then((ok) => {
-    if (ok === false) return;
+  onFirstRead = () => {
     attach();
     setTimeout(() => { if (!gotEvent) attach(); }, 2000);
-  });
+  };
+  // Initial read with backoff (1 s, 2 s, 4 s, then every 10 s) until the document has been read once.
+  (async () => {
+    const waits = [1000, 2000, 4000];
+    await refresh();
+    for (let i = 0; state.data === null && !state.parseError; i++) {
+      await new Promise((r) => setTimeout(r, i < waits.length ? waits[i] : 10000));
+      if (state.data === null && !state.parseError) await refresh();
+    }
+  })();
 }
 
 init();

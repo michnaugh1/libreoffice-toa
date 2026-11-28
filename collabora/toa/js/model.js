@@ -47,7 +47,8 @@ function migrateV1(data) {
     const sig = [i.long_form ?? '', i.short_form ?? '', i.category ?? ''];
     const key = JSON.stringify(sig);
     if (!sigToDef.has(key)) {
-      const defId = newId();
+      // Deterministic: the group's first markId (32-hex, unique) so repeated parses agree.
+      const defId = markId;
       sigToDef.set(key, defId);
       defs[defId] = { long_form: sig[0], short_form: sig[1], category: sig[2] };
     }
@@ -76,6 +77,16 @@ export function parseToaData(raw) {
   const defaults = emptyData();
   for (const key of Object.keys(defaults)) {
     if (!(key in data)) data[key] = defaults[key];
+  }
+  const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+  if (!isPlain(data.citation_defs)) {
+    return { data: emptyData(), error: 'TOA_DATA citation_defs is not an object' };
+  }
+  if (!isPlain(data.citation_marks)) {
+    return { data: emptyData(), error: 'TOA_DATA citation_marks is not an object' };
+  }
+  if (!Array.isArray(data.custom_categories)) {
+    return { data: emptyData(), error: 'TOA_DATA custom_categories is not a list' };
   }
   return { data, error: null };
 }

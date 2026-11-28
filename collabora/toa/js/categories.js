@@ -9,6 +9,18 @@ export function addCategory(defaults, custom, name) {
   return { ok: true, error: null, custom: [...custom, n] };
 }
 
+// Normalize a saved list: trim, drop blanks, drop entries equal to a default name, keep the first
+// occurrence of duplicates (case-sensitive). Never rejects, so pre-existing duplicates can't block a save.
+export function normalizeCategories(defaults, list) {
+  const out = [];
+  for (const c of Array.isArray(list) ? list : []) {
+    const n = String(c ?? '').trim();
+    if (n === '' || defaults.includes(n) || out.includes(n)) continue;
+    out.push(n);
+  }
+  return out;
+}
+
 export function removeCategory(custom, index) {
   if (!Number.isInteger(index) || index < 0 || index >= custom.length) return custom;
   return custom.filter((_, i) => i !== index);

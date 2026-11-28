@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addCategory, removeCategory, moveCategory, usageCounts, usageNote, driftItems } from '../toa/js/categories.js';
+import { normalizeCategories, addCategory, removeCategory, moveCategory, usageCounts, usageNote, driftItems } from '../toa/js/categories.js';
 
 const D = ['Cases', 'Statutes'];
 
@@ -55,4 +55,9 @@ test('driftItems labels unmarked runs and offers Link/Unmark', () => {
   assert.equal(it.label, 'Highlighted but not in the TOA: “Brown”');
   assert.deepEqual(it.fixes.map((f) => f.id), ['link', 'unmark']);
   assert.equal(it.key, 'unmarked:3:4');
+});
+
+test('normalizeCategories dedupes, drops defaults and blanks, keeps first occurrence', () => {
+  assert.deepEqual(normalizeCategories(D, ['A', 'Cases', 'B', 'A', ' ', 'a', ' B ']), ['A', 'B', 'a']);
+  assert.deepEqual(normalizeCategories(D, null), []);
 });

@@ -11,6 +11,9 @@
   pre { white-space: pre-wrap; background: #f4f4f4; padding: 6px; font-size: 12px; user-select: text; }
   .row { display: flex; gap: 6px; }
 </style>
+<!-- dev.html is NOT deployed (deploy.sh excludes it). cool.js lives two levels above the versioned
+     dir (same as panel.html), so this page only works when copied next to panel.html inside a
+     deployed extensions/toa/v<ver>/ directory; it has no cool.js when opened from the repo layout. -->
 <script src="../../cool.js"></script>
 </head>
 <body>
@@ -112,8 +115,18 @@
     }
     return done;
   }
-  $('seed').onclick = () => {
+  $('seed').onclick = async () => {
     const btn = $('seed');
+    if (!btn.dataset.armed) { // refuse unless the document has no TOA_DATA yet
+      let raw;
+      try { raw = (await ops.readState({ withPages: false })).toaDataRaw; } catch (e) {
+        say('Seed refused: could not read TOA_DATA (' + ((e && e.message) || e) + ')'); return;
+      }
+      if (raw !== null && raw !== undefined && String(raw).trim() !== '') {
+        say('Seed refused: this document already has TOA_DATA (' + String(raw).length + ' chars). Seeding would replace it; use a blank test document.');
+        return;
+      }
+    }
     if (!btn.dataset.armed) { // two-tap confirm: dialogs like confirm() are blocked in the sandboxed iframe
       const label = btn.textContent;
       btn.dataset.armed = '1';

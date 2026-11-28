@@ -110,3 +110,7 @@ test('passim used in entries', () => {
   for (let i = 2; i <= 7; i++) { addMark(d, mk(100 + i), def); pages[mk(100 + i)] = i; }
   assert.deepEqual(entries(buildTableParagraphs(d, pages, 5)), [BROWN + '\tpassim']);
 });
+test('unresolved counts only linked marks when linkedIds is given', () => {
+  const r = buildTableParagraphs(brownTwice(), {}, 5, new Set([m1]));
+  assert.deepEqual(r.unresolved, [m1]);
+});

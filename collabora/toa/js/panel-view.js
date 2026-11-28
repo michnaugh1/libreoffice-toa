@@ -20,7 +20,7 @@ function headButton(cls, caret, label, count) {
 export function renderList(container, groups, ui, on) {
   container.replaceChildren();
   if (groups.length === 0) {
-    container.append(el('div', 'empty', 'No marked citations.'));
+    container.append(el('div', 'empty', ui.filtering ? 'No citations match the filter.' : 'No marked citations.'));
     return;
   }
   const frag = document.createDocumentFragment();

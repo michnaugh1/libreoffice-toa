@@ -20,7 +20,7 @@ echo "== tests"
 (cd "$HERE" && node --test tests/)
 
 # Version = short HEAD (+ timestamp if collabora/ is dirty). Files live in v<ver>/ because Collabora
-# serves extension files with a year-long cache.
+# serves extension files with a 128-day cache.
 VER="$(git -C "$HERE" rev-parse --short HEAD)"
 if [[ -n "$(git -C "$HERE" status --porcelain -- "$HERE")" ]]; then VER="$VER-$(date +%s)"; fi
 echo "== version $VER"
@@ -39,7 +39,7 @@ rsync -a --delete -e "$RSH" --exclude=dev.html --exclude=/index.html --exclude=/
 # rsync -a copies the source dir's mtime; make the new dir the newest.
 "${SSH[@]}" "$HOST" "touch ${REMOTE_DIR}v$VER"
 # Prune: never the version just deployed; keep it plus the 2 newest others (3 total) by mtime.
-"${SSH[@]}" "$HOST" "cd $REMOTE_DIR && ls -dt v*/ 2>/dev/null | grep -vx 'v$VER/' | tail -n +3 | xargs -r rm -rf --"
+"${SSH[@]}" "$HOST" "cd $REMOTE_DIR && ls -dt v*/ 2>/dev/null | grep -E '^v[0-9a-f]{4,}(-[0-9]+)?/\$' | grep -vx 'v$VER/' | tail -n +3 | xargs -r rm -rf --"
 
 echo "== write root files (loader, manifest, icon, version.json, ver.js)"
 printf '{"v":"%s"}\n' "$VER" > "$TMPV/version.json"

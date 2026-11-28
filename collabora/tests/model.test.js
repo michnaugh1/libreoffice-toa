@@ -63,3 +63,23 @@ test('newId falls back to getRandomValues when randomUUID is unavailable', () =>
   const fake = { getRandomValues: (a) => globalThis.crypto.getRandomValues(a) };
   assert.match(newIdWith(fake), /^[0-9a-f]{32}$/);
 });
+
+test('v1 migration is deterministic and maps marks to the right defs', () => {
+  const raw = readFixture('v1.json');
+  const a = parseToaData(raw).data;
+  const b = parseToaData(raw).data;
+  assert.deepEqual(a, b);
+  const A = 'a'.repeat(32), B = 'b'.repeat(32), Cc = 'c'.repeat(32);
+  assert.equal(a.citation_marks[A], a.citation_marks[B]);
+  assert.notEqual(a.citation_marks[A], a.citation_marks[Cc]);
+  assert.equal(a.citation_marks[A], A);
+  assert.equal(a.citation_defs[a.citation_marks[Cc]].short_form, 'amend. XIV');
+  assert.equal(a.citation_defs[a.citation_marks[A]].short_form, 'Brown');
+});
+test('wrong-typed keys are reported as errors', () => {
+  assert.ok(parseToaData('{"citation_defs":{},"citation_marks":[]}').error);
+  assert.ok(parseToaData('{"citation_defs":null,"citation_marks":{}}').error);
+  assert.ok(parseToaData('{"citation_defs":[],"citation_marks":{}}').error);
+  assert.ok(parseToaData('{"citation_defs":{},"citation_marks":{},"custom_categories":"x"}').error);
+  assert.equal(parseToaData('{"citation_defs":{},"citation_marks":{}}').error, null);
+});

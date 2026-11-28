@@ -253,17 +253,34 @@ function remoteMarkRange(C, paraIndex, start, length, expectedText, name) {
     }
     if (!para) return { reason: 'moved' };
     try { if (!para.supportsService('com.sun.star.text.Paragraph')) return { reason: 'moved' }; } catch (e) { return { reason: 'moved' }; }
-    const cur = text.createTextCursorByRange(para.getStart());
-    const move = (n, expand) => {
-      let left = n;
-      while (left > 0) {
-        const k = Math.min(left, 30000);
-        if (!cur.goRight(k, expand)) return false;
-        left -= k;
+    // Same portion walk (and offset rule) as the scan; the cursor spans the run's own portions,
+    // so zero-width portions (soft page breaks, redlines, ruby...) can't shift it.
+    let cur = null;
+    try {
+      const portions = para.createEnumeration();
+      let offset = 0;
+      let first = null;
+      let last = null;
+      while (portions.hasMoreElements()) {
+        const portion = portions.nextElement();
+        let ptype = 'Text';
+        try { ptype = String(portion.getPropertyValue('PortionType')); } catch (e) { ptype = 'Text'; }
+        if (ptype === 'Text') {
+          const len = String(portion.getString()).length;
+          if (len > 0) {
+            if (offset === start) first = portion;
+            if (offset + len === start + length) last = portion;
+            offset += len;
+          }
+        } else if (ptype !== 'Bookmark' && ptype !== 'ReferenceMark' && ptype !== 'DocumentIndexMark') {
+          offset += 1;
+        }
+        if (last) break;
       }
-      return true;
-    };
-    if (!move(start, false) || !move(length, true)) return { reason: 'moved' };
+      if (!first || !last) return { reason: 'moved' };
+      cur = text.createTextCursorByRange(first.getStart());
+      cur.gotoRange(last.getEnd(), true);
+    } catch (e) { return { reason: 'moved' }; }
     if (String(cur.getString()) !== expectedText) return { reason: 'moved' };
     return { cursor: cur, text: text };
   })();
@@ -305,17 +322,33 @@ function remoteClearRangeStyle(C, paraIndex, start, length, expectedText) {
   }
   if (!para) return { ok: false, reason: 'moved' };
   try { if (!para.supportsService('com.sun.star.text.Paragraph')) return { ok: false, reason: 'moved' }; } catch (e) { return { ok: false, reason: 'moved' }; }
-  const cur = text.createTextCursorByRange(para.getStart());
-  const move = (n, expand) => {
-    let left = n;
-    while (left > 0) {
-      const k = Math.min(left, 30000);
-      if (!cur.goRight(k, expand)) return false;
-      left -= k;
+  // Same portion walk (and offset rule) as the scan; see remoteMarkRange.
+  let cur = null;
+  try {
+    const portions = para.createEnumeration();
+    let offset = 0;
+    let first = null;
+    let last = null;
+    while (portions.hasMoreElements()) {
+      const portion = portions.nextElement();
+      let ptype = 'Text';
+      try { ptype = String(portion.getPropertyValue('PortionType')); } catch (e) { ptype = 'Text'; }
+      if (ptype === 'Text') {
+        const len = String(portion.getString()).length;
+        if (len > 0) {
+          if (offset === start) first = portion;
+          if (offset + len === start + length) last = portion;
+          offset += len;
+        }
+      } else if (ptype !== 'Bookmark' && ptype !== 'ReferenceMark' && ptype !== 'DocumentIndexMark') {
+        offset += 1;
+      }
+      if (last) break;
     }
-    return true;
-  };
-  if (!move(start, false) || !move(length, true)) return { ok: false, reason: 'moved' };
+    if (!first || !last) return { ok: false, reason: 'moved' };
+    cur = text.createTextCursorByRange(first.getStart());
+    cur.gotoRange(last.getEnd(), true);
+  } catch (e) { return { ok: false, reason: 'moved' }; }
   if (String(cur.getString()) !== expectedText) return { ok: false, reason: 'moved' };
   const um = model.getUndoManager();
   let inCtx = false;

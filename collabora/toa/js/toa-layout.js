@@ -22,7 +22,9 @@ export function orderCategories(data, present) {
 
 const cmpEntry = (a, b) => cmp(a[0], b[0]) || cmp(a[1], b[1]) || cmp(a[2], b[2]);
 
-export function buildTableParagraphs(data, pagesByMarkId, threshold) {
+// linkedIds (optional Set of mark ids present as bookmarks): only those count as `unresolved`;
+// stale marks (data without a bookmark) are reported by the drift warning instead.
+export function buildTableParagraphs(data, pagesByMarkId, threshold, linkedIds) {
   const groups = new Map(); // category -> Map(short_form -> group)
   const unresolved = [];
   for (const [markId, defId] of Object.entries(data.citation_marks)) {
@@ -30,7 +32,7 @@ export function buildTableParagraphs(data, pagesByMarkId, threshold) {
     if (!def) continue;
     const page = pagesByMarkId[markId];
     if (page === undefined || page === null) {
-      unresolved.push(markId);
+      if (!linkedIds || linkedIds.has(markId)) unresolved.push(markId);
       continue;
     }
     if (!groups.has(def.category)) groups.set(def.category, new Map());

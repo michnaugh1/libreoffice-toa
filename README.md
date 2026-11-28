@@ -103,7 +103,7 @@ Everything runs on your own server. The panel makes no external requests; docume
 2. From the repo, run `collabora/deploy.sh`. It runs the tests, rsyncs the files to the server, restarts the Collabora container, waits for it to be healthy, and verifies over HTTPS. Edit the host and paths at the top of the script for your setup.
 3. A deploy restarts Collabora (about 30 seconds); open documents reconnect afterwards.
 
-Layout and why: Collabora serves extension files with a year-long cache, so deploys never overwrite files in place. Each deploy publishes the real files into `extensions/toa/v<version>/` behind a permanent loader (`index.html`) that reads `version.json` / `ver.js` and loads the matching versioned panel (`panel.html`). The three newest versions are kept. `dev.html` (developer checks) stays in the repo but is never published.
+Layout and why: Collabora serves extension files with a 128-day cache, so deploys never overwrite files in place. Each deploy publishes the real files into `extensions/toa/v<version>/` behind a permanent loader (`index.html`) that reads `version.json` / `ver.js` and loads the matching versioned panel (`panel.html`). The three newest versions are kept. `dev.html` (developer checks) stays in the repo but is never published.
 
 ### Opening the panel
 
@@ -111,7 +111,7 @@ Open a document in Nextcloud, then choose **Extensions menu > Table of Authoriti
 
 ### Differences from desktop and known limitations
 
-- The toolbar Undo cannot undo TOA actions. Use the panel's Undo, which is session-only (it does not survive closing the document).
+- The toolbar Undo cannot undo TOA actions. Use the panel's Undo, which is session-only: its history is cleared when the panel or the document is closed.
 - Copy/paste in Collabora keeps the highlight but drops the citation bookmark. Such text appears under Needs attention, where you can Link it to a citation or Unmark it.
 - Saving as `.docx` from desktop LibreOffice clears the highlight style. The panel notices and offers "Tap to restore".
 - Page numbers follow the pagination of the editor that builds the table. Build the final TOA in the editor that produces the final PDF.

@@ -121,3 +121,22 @@ test('build messages', () => {
   assert.equal(NO_MARKS_STATUS, 'No citations are marked in this document yet.');
   assert.equal(NO_PAGES_STATUS, "Couldn't determine page numbers for any citations.");
 });
+
+import { createReadGate } from '../toa/js/panel-util.js';
+
+test('read gate: out-of-order completion discards the older read', () => {
+  const g = createReadGate();
+  const r1 = g.start();
+  const r2 = g.start();
+  assert.equal(g.accept(r2), true);
+  assert.equal(g.accept(r1), false);
+});
+
+test('read gate: in-order completions are both applied', () => {
+  const g = createReadGate();
+  const r1 = g.start();
+  assert.equal(g.accept(r1), true);
+  const r2 = g.start();
+  assert.equal(g.accept(r2), true);
+  assert.equal(g.accept(r2), false);
+});

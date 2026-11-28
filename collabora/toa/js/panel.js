@@ -4,12 +4,13 @@ import { buildTableParagraphs } from './toa-layout.js';
 import { parseToaData, serializeToaData, DEFAULT_PASSIM_THRESHOLD, newId, bookmarkName, newDef, editDef, addMark, removeMark, allCategories } from './model.js';
 import { openDialog } from './dialog-io.js';
 import { classifyBookmarks, driftCount, panelGroups } from './drift.js';
-import { debounce, parseErrorStatus, truncate, unwrapDialogResult, validateMarkResult, otherMarksCount, removeMessage, hintVisible, toggleLabel, WORD_SAVE_HINT, parseThreshold, pagesByMarkId, driftWarning, builtMessage, DUPLICATE_TABLE_MESSAGE, NO_MARKS_STATUS, NO_PAGES_STATUS } from './panel-util.js';
+import { debounce, parseErrorStatus, truncate, unwrapDialogResult, validateMarkResult, otherMarksCount, removeMessage, hintVisible, toggleLabel, createReadGate, WORD_SAVE_HINT, parseThreshold, pagesByMarkId, driftWarning, builtMessage, DUPLICATE_TABLE_MESSAGE, NO_MARKS_STATUS, NO_PAGES_STATUS } from './panel-util.js';
 import { renderList, renderAttention, renderCursor } from './panel-view.js';
 import { addCategory, usageCounts, driftItems } from './categories.js';
 import { DEFAULT_CATEGORIES } from './model.js';
 
-export const state = { data: null, parseError: null, classified: null, readState: null };
+export const state = { data: null, parseError: null, classified: null, readState: null, cursorMarkName: null };
+const readGate = createReadGate(); // orders every read that may set the cursor mark name
 const ui = { filter: '', openCats: new Set(), openDefs: new Set(), attOpen: false, catsInit: false };
 const $ = (id) => document.getElementById(id);
 
@@ -37,7 +38,7 @@ function renderHighlights() {
 }
 
 function cursorText() {
-  const name = state.readState && state.readState.cursorMarkName;
+  const name = state.cursorMarkName;
   if (!name || !state.classified) return '';
   const hit = state.classified.linked.find((l) => l.name === name);
   if (!hit) return '';
@@ -81,6 +82,7 @@ function mergePages(rs, withPages) {
 let seq = 0;
 export async function refresh({ withPages = false } = {}) {
   const mine = ++seq;
+  const ticket = readGate.start();
   renderCursor($('cursor-row'), $('cursor-label'), ''); // never show a stale label while reading
   let rs;
   try {
@@ -93,6 +95,7 @@ export async function refresh({ withPages = false } = {}) {
   mergePages(rs, withPages);
   const { data, error } = parseToaData(rs.toaDataRaw);
   state.readState = rs;
+  if (readGate.accept(ticket)) state.cursorMarkName = rs.cursorMarkName || null;
   state.parseError = error;
   state.data = error ? null : data;
   state.classified = error ? null : classifyBookmarks(data, rs.bookmarks);
@@ -395,15 +398,13 @@ async function fixDrift(item, fixId) {
   }
 }
 
-function cursorMarkNameNow() {
-  const name = state.readState && state.readState.cursorMarkName;
-  return name && cursorDefId() ? name : null;
-}
-
-function cursorDefId() {
-  const name = state.readState && state.readState.cursorMarkName;
-  const hit = name && state.classified && state.classified.linked.find((l) => l.name === name);
-  return hit ? hit.defId : null;
+// Fresh read at click time: the linked mark under the cursor right now, or null.
+async function cursorLinkedNow() {
+  const f = await freshData();
+  if (f.error) { setStatus(parseErrorStatus(f.error), 'error'); return undefined; }
+  const name = f.rs.cursorMarkName;
+  const hit = name && classifyBookmarks(f.data, f.rs.bookmarks).linked.find((l) => l.name === name);
+  return hit || null;
 }
 
 const handlers = {
@@ -431,17 +432,21 @@ const handlers = {
   },
 };
 
+let cursorUpdates = 0; // TEMPORARY diagnostic counter (Task 11 removes it)
+
 function init() {
   $('btn-mark').onclick = () => guarded(markCitation);
   $('btn-edit').onclick = () => guarded(async () => {
-    const id = cursorDefId();
-    if (!id) { setStatus('Put the cursor inside a marked citation first.', 'error'); return; }
-    await editCitation(id);
+    const hit = await cursorLinkedNow();
+    if (hit === undefined) return;
+    if (!hit) { setStatus('Put the cursor inside a marked citation first.', 'error'); return; }
+    await editCitation(hit.defId);
   });
   $('btn-remove').onclick = () => guarded(async () => {
-    const name = cursorMarkNameNow();
-    if (!name) { setStatus('Put the cursor inside a marked citation first.', 'error'); return; }
-    await removeCitation(name);
+    const hit = await cursorLinkedNow();
+    if (hit === undefined) return;
+    if (!hit) { setStatus('Put the cursor inside a marked citation first.', 'error'); return; }
+    await removeCitation(hit.name);
   });
   $('btn-cats').onclick = () => guarded(manageCategories);
   $('btn-build').onclick = () => guarded(buildTable);
@@ -453,12 +458,19 @@ function init() {
     window.cool.document.onModified = quiet;
   } catch (e) { /* listeners are best-effort */ }
   const onCursor = debounce(async () => {
-    const at = seq;
+    const ticket = readGate.start();
     let rs;
-    try { rs = await readState({ withPages: false }); } catch (e) { return; }
-    if (at !== seq || !state.readState) return; // a full refresh owns the state now
-    state.readState.cursorMarkName = rs.cursorMarkName;
-    renderCursor($('cursor-row'), $('cursor-label'), cursorText());
+    try { rs = await readState({ withPages: false }); } catch (e) {
+      if (readGate.accept(ticket)) { state.cursorMarkName = null; renderCursor($('cursor-row'), $('cursor-label'), ''); }
+      return;
+    }
+    if (!readGate.accept(ticket)) return; // a read started after this one already applied
+    state.cursorMarkName = rs.cursorMarkName || null;
+    const text = cursorText();
+    renderCursor($('cursor-row'), $('cursor-label'), text);
+    // TEMPORARY diagnostic (Task 11 removes it).
+    cursorUpdates++;
+    $('cursor-diag').textContent = `cursor updates: ${cursorUpdates} · last: ${text || 'none'}`;
   }, 400);
   try {
     window.cool.document.onSelectionChanged = onCursor;

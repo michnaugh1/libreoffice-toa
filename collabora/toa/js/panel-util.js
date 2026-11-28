@@ -94,3 +94,18 @@ export function builtMessage(n, skipped = 0) {
   const base = `Table inserted (${n} ${n === 1 ? 'entry' : 'entries'})`;
   return skipped > 0 ? `${base} — ${skipped} citation${skipped === 1 ? '' : 's'} skipped (no page number).` : base;
 }
+
+// "Most recently STARTED read that completes wins": start() issues a ticket; accept(ticket)
+// is true only if no read with a higher ticket has already been applied.
+export function createReadGate() {
+  let issued = 0;
+  let applied = 0;
+  return {
+    start() { return ++issued; },
+    accept(ticket) {
+      if (ticket <= applied) return false;
+      applied = ticket;
+      return true;
+    },
+  };
+}

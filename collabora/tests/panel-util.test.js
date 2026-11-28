@@ -194,3 +194,25 @@ test('undo status messages', () => {
   assert.equal(undidMessage('Build table'), 'Undid “Build table”.');
   assert.match(undoDataFailedMessage('boom'), /undone, but the citation data couldn't be restored \(boom\).*Needs attention/);
 });
+
+import { canUndo } from '../toa/js/panel-util.js';
+
+test('canUndo: data and depth/title guards', () => {
+  const e = { label: 'x', unoTitle: 'Mark Citation', dataBefore: 'a', dataAfter: 'b', depth: 3 };
+  assert.deepEqual(canUndo({ entry: e, currentDepth: 3, currentTitle: 'Mark Citation', currentRaw: 'b' }), { ok: true });
+  assert.deepEqual(canUndo({ entry: e, currentRaw: 'b' }), { ok: true }); // data-only pre-check
+  assert.deepEqual(canUndo({ entry: e, currentDepth: 3, currentTitle: 'Mark Citation', currentRaw: 'c' }), { ok: false, reason: 'data' });
+  assert.deepEqual(canUndo({ entry: e, currentDepth: 2, currentTitle: 'Mark Citation', currentRaw: 'b' }), { ok: false, reason: 'document' });
+  assert.deepEqual(canUndo({ entry: e, currentDepth: 3, currentTitle: 'Other', currentRaw: 'b' }), { ok: false, reason: 'document' });
+  assert.equal(canUndo({ entry: { ...e, depth: null }, currentDepth: 3, currentTitle: 'Mark Citation', currentRaw: 'b' }).ok, false);
+  const d = { label: 'y', unoTitle: null, dataBefore: null, dataAfter: 'b', depth: null };
+  assert.equal(canUndo({ entry: d, currentDepth: 9, currentTitle: 'z', currentRaw: 'b' }).ok, true);
+  assert.equal(canUndo({ entry: d, currentRaw: null }).reason, 'data');
+  assert.equal(canUndo({ entry: null, currentRaw: 'b' }).ok, false);
+});
+
+test('undo messages by reason', () => {
+  assert.match(undoRefusedMessage('A', 'data'), /citation data has changed/);
+  assert.match(undoRefusedMessage('A'), /document has changed/);
+  assert.doesNotMatch(undoDataFailedMessage('e', false), /undone/);
+});

@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# Deploy the TOA Collabora extension to the NUC. Usage: collabora/deploy.sh [--no-restart]
+# Deploy the TOA Collabora extension to the NUC. Usage: collabora/deploy.sh
+# Order matters: files into v<ver>/ -> prune -> restart + healthy -> v<ver>/panel.html 200 ->
+# ONLY THEN write version.json / ver.js (what the permanent loader reads), so the loader never
+# points at a folder Collabora is not serving yet.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"   # .../collabora
@@ -7,62 +10,70 @@ HOST="ubuntu-nuc.tailc327bd.ts.net"
 REMOTE_DIR="Dev/nextcloud/collabora/extensions/toa/"
 CONTAINER="nextcloud-collabora"
 URL="https://nextcloud.tailc327bd.ts.net:8443/browser/dist/extensions/toa/manifest.json"
+BASE="${URL%manifest.json}"
 SSH=(ssh -o BatchMode=yes)
+RSH="ssh -o BatchMode=yes"
 
-RESTART=1
-[[ "${1:-}" == "--no-restart" ]] && RESTART=0
+[[ $# -eq 0 ]] || { echo "usage: deploy.sh (no options; a restart is always required)" >&2; exit 2; }
 
 echo "== tests"
 (cd "$HERE" && node --test tests/)
 
 # Version = short HEAD (+ timestamp if collabora/ is dirty). Files live in v<ver>/ because Collabora
-# serves extension files with a year-long cache; the permanent loader reads version.json (no-store).
+# serves extension files with a year-long cache.
 VER="$(git -C "$HERE" rev-parse --short HEAD)"
 if [[ -n "$(git -C "$HERE" status --porcelain -- "$HERE")" ]]; then VER="$VER-$(date +%s)"; fi
 echo "== version $VER"
 
+TMPV="$(mktemp -d)"
+trap 'rm -rf "$TMPV"' EXIT
+
+# Collabora resets the HTTP/2 stream on tiny files (curl exit 92/18) even with a complete body;
+# tolerate a non-zero exit and judge by the body / status.
+http_code() { curl -sS --max-time 15 -o /dev/null -w '%{http_code}' "$1" 2>/dev/null || true; }
+
 echo "== rsync"
-RSH="ssh -o BatchMode=yes"
 "${SSH[@]}" "$HOST" "mkdir -p ${REMOTE_DIR}v$VER"
-rsync -a --delete -e "$RSH" --exclude=/index.html --exclude=/manifest.json --exclude=/version.json \
+rsync -a --delete -e "$RSH" --exclude=/index.html --exclude=/manifest.json --exclude=/version.json --exclude=/ver.js \
   "$HERE/toa/" "$HOST:${REMOTE_DIR}v$VER/"
-# Root files (no --delete here, so v*/ dirs are untouched).
-TMPV="$(mktemp -d)"; printf '{"v":"%s"}\n' "$VER" > "$TMPV/version.json"
-rsync -a -e "$RSH" "$HERE/toa/index.html" "$HERE/toa/manifest.json" "$HERE/toa/icon.png" "$TMPV/version.json" "$HOST:$REMOTE_DIR"
-rm -rf "$TMPV"
-# Prune: keep the 3 newest v*/ dirs.
-"${SSH[@]}" "$HOST" "cd $REMOTE_DIR && ls -dt v*/ 2>/dev/null | tail -n +4 | xargs -r rm -rf --"
+# rsync -a copies the source dir's mtime; make the new dir the newest.
+"${SSH[@]}" "$HOST" "touch ${REMOTE_DIR}v$VER"
+rsync -a -e "$RSH" "$HERE/toa/index.html" "$HERE/toa/manifest.json" "$HERE/toa/icon.png" "$HOST:$REMOTE_DIR"
+# Prune: never the version just deployed; keep it plus the 2 newest others (3 total) by mtime.
+"${SSH[@]}" "$HOST" "cd $REMOTE_DIR && ls -dt v*/ 2>/dev/null | grep -vx 'v$VER/' | tail -n +3 | xargs -r rm -rf --"
 
-if [[ $RESTART -eq 1 ]]; then
-  echo "== restart $CONTAINER"
-  "${SSH[@]}" "$HOST" "docker restart $CONTAINER" >/dev/null
-  echo "== waiting for healthy (max 90 s)"
-  ok=0
-  for _ in $(seq 1 45); do
-    st="$("${SSH[@]}" "$HOST" "docker ps --filter name=^${CONTAINER}\$ --format '{{.Status}}'" || true)"
-    if [[ "$st" == *"(healthy)"* ]]; then ok=1; break; fi
-    sleep 2
-  done
-  if [[ $ok -ne 1 ]]; then echo "FAIL: $CONTAINER not healthy within 90 s (last status: ${st:-none})" >&2; exit 1; fi
-fi
+echo "== restart $CONTAINER"
+"${SSH[@]}" "$HOST" "docker restart $CONTAINER" >/dev/null
+echo "== waiting for healthy (max 90 s)"
+ok=0
+for _ in $(seq 1 45); do
+  st="$("${SSH[@]}" "$HOST" "docker ps --filter name=^${CONTAINER}\$ --format '{{.Status}}'" || true)"
+  if [[ "$st" == *"(healthy)"* ]]; then ok=1; break; fi
+  sleep 2
+done
+if [[ $ok -ne 1 ]]; then echo "FAIL: $CONTAINER not healthy within 90 s (last status: ${st:-none})" >&2; exit 1; fi
 
-echo "== curl manifest"
-code="$(curl -sS -o /dev/null -w '%{http_code}' "$URL")"
-if [[ "$code" != "200" ]]; then echo "FAIL: manifest HTTP $code" >&2; exit 1; fi
+echo "== check v$VER is served"
+code="$(http_code "$URL")"
+[[ "$code" == "200" ]] || { echo "FAIL: manifest HTTP $code" >&2; exit 1; }
 echo "OK: manifest 200"
-
-BASE="${URL%manifest.json}"
-for p in index.html version.json "v$VER/panel.html" "v$VER/js/panel.js" "v$VER/dialogs/confirm.html"; do
-  code="$(curl -sS -o /dev/null -w '%{http_code}' "$BASE$p" 2>/dev/null || true)"   # tolerate curl 92 (see below)
+for p in index.html "v$VER/panel.html" "v$VER/js/panel.js" "v$VER/dialogs/confirm.html"; do
+  code="$(http_code "$BASE$p")"
   echo "$code  $p"
   [[ "$code" == "200" ]] || { echo "FAIL: $p HTTP $code" >&2; exit 1; }
 done
-# Collabora resets the HTTP/2 stream on tiny files (curl exit 92) even with a complete body, so
-# accept a non-zero curl exit as long as the body parses as JSON with the deployed version.
-vbody="$(curl -sS "$BASE""version.json" 2>/dev/null || true)"
+
+echo "== publish version (version.json + ver.js, last)"
+printf '{"v":"%s"}\n' "$VER" > "$TMPV/version.json"
+printf 'window.TOA_VERSION="%s";\n' "$VER" > "$TMPV/ver.js"
+rsync -a -e "$RSH" "$TMPV/version.json" "$TMPV/ver.js" "$HOST:$REMOTE_DIR"
+
+vbody="$(curl -sS --max-time 15 "$BASE""version.json?t=$(date +%s)" 2>/dev/null || true)"
 echo "version.json: $vbody"
 if ! printf '%s' "$vbody" | python3 -c 'import sys,json; sys.exit(0 if json.load(sys.stdin).get("v")==sys.argv[1] else 1)' "$VER" 2>/dev/null; then
   echo "FAIL: version.json does not report v=$VER" >&2; exit 1
 fi
-curl -sSI --max-time 10 "$BASE""version.json" 2>/dev/null | grep -i '^cache-control' || true
+jbody="$(curl -sS --max-time 15 "$BASE""ver.js?t=$(date +%s)" 2>/dev/null || true)"
+echo "ver.js: $jbody"
+[[ "$jbody" == "window.TOA_VERSION=\"$VER\";" ]] || { echo "FAIL: ver.js does not report $VER" >&2; exit 1; }
 echo "OK: deployed v$VER"

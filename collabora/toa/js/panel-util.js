@@ -144,6 +144,22 @@ export function undoButtonState(top, canWrite) {
   };
 }
 
-export const undoRefusedMessage = (label) => `Can't undo “${label}”: the document has changed since then.`;
+export const undoRefusedMessage = (label, reason = 'document') =>
+  `Can't undo “${label}”: the ${reason === 'data' ? 'citation data' : 'document'} has changed since then.`;
 export const undidMessage = (label) => `Undid “${label}”.`;
-export const undoDataFailedMessage = (err) => `The document change was undone, but the citation data couldn't be restored (${err}). Check "Needs attention".`;
+export const undoDataFailedMessage = (err, docUndone = true) => docUndone
+  ? `The document change was undone, but the citation data couldn't be restored (${err}). Check "Needs attention".`
+  : `Couldn't restore the citation data (${err}). Check "Needs attention".`;
+
+// Entry: { label, unoTitle|null, dataBefore, dataAfter, depth|null }. currentDepth/currentTitle may be
+// undefined when only the data check is wanted (the remote undoLast re-checks depth+title atomically).
+export function canUndo({ entry, currentDepth, currentTitle, currentRaw }) {
+  if (!entry) return { ok: false, reason: 'document' };
+  if (currentRaw !== entry.dataAfter) return { ok: false, reason: 'data' };
+  if (entry.unoTitle && currentDepth !== undefined) {
+    if (entry.depth === null || entry.depth === undefined || currentDepth !== entry.depth || currentTitle !== entry.unoTitle) {
+      return { ok: false, reason: 'document' };
+    }
+  }
+  return { ok: true };
+}

@@ -1,10 +1,10 @@
 // Persistent TOA panel: state, refresh cycle, wiring. Later tasks add command handlers here.
-import { readState, jumpToMark, markSelection, removeMarkBookmark, renameBookmark, writeData, setHighlight, insertTable, undoLast } from './uno-ops.js';
+import { readState, jumpToMark, markSelection, removeMarkBookmark, renameBookmark, writeData, setHighlight, insertTable, undoLast, undoDepth } from './uno-ops.js';
 import { buildTableParagraphs } from './toa-layout.js';
 import { parseToaData, serializeToaData, DEFAULT_PASSIM_THRESHOLD, newId, bookmarkName, newDef, editDef, addMark, removeMark, allCategories } from './model.js';
 import { openDialog } from './dialog-io.js';
 import { classifyBookmarks, driftCount, panelGroups } from './drift.js';
-import { debounce, parseErrorStatus, truncate, unwrapDialogResult, validateMarkResult, otherMarksCount, removeMessage, hintVisible, toggleLabel, createReadGate, WORD_SAVE_HINT, parseThreshold, pagesByMarkId, driftWarning, builtMessage, DUPLICATE_TABLE_MESSAGE, NO_MARKS_STATUS, NO_PAGES_STATUS, createUndoStack, undoButtonState, undoRefusedMessage, undidMessage, undoDataFailedMessage } from './panel-util.js';
+import { debounce, parseErrorStatus, truncate, unwrapDialogResult, validateMarkResult, otherMarksCount, removeMessage, hintVisible, toggleLabel, createReadGate, WORD_SAVE_HINT, parseThreshold, pagesByMarkId, driftWarning, builtMessage, DUPLICATE_TABLE_MESSAGE, NO_MARKS_STATUS, NO_PAGES_STATUS, createUndoStack, undoButtonState, undoRefusedMessage, undidMessage, undoDataFailedMessage, canUndo } from './panel-util.js';
 import { renderList, renderAttention, renderCursor } from './panel-view.js';
 import { addCategory, usageCounts, driftItems } from './categories.js';
 import { DEFAULT_CATEGORIES, emptyData } from './model.js';
@@ -32,8 +32,15 @@ function renderUndo() {
   $('btn-undo').disabled = st.disabled;
 }
 // Push only after an action fully succeeded. dataBefore is the raw TOA_DATA read just before it.
-function pushUndo(label, unoTitle, dataBefore) {
-  undoStack.push({ label, unoTitle, dataBefore: dataBefore === undefined ? null : dataBefore });
+// Also records the raw data now in the document (dataAfter) and the UNO undo depth, so undo can
+// refuse if either changed since (e.g. toolbar undo, user edits). If they can't be read, the stack
+// is cleared rather than trusted.
+async function pushUndo(label, unoTitle, dataBefore) {
+  try {
+    const dataAfter = await rawNow();
+    const depth = unoTitle ? await undoDepth() : null;
+    undoStack.push({ label, unoTitle, dataBefore: dataBefore === undefined ? null : dataBefore, dataAfter, depth });
+  } catch (e) { undoStack.clear(); }
   renderUndo();
 }
 const rawNow = async () => (await readState({ withPages: false })).toaDataRaw;
@@ -116,7 +123,7 @@ export async function refresh({ withPages = false, quiet = false } = {}) {
   state.parseError = error;
   state.data = error ? null : data;
   state.classified = error ? null : classifyBookmarks(data, rs.bookmarks);
-  if (!error && $('status').className === 'error') setStatus('');
+  if (!quiet && !error && $('status').className === 'error') setStatus('');
   render();
 }
 
@@ -140,21 +147,20 @@ async function guarded(fn) {
 async function undoTop() {
   const top = undoStack.peek();
   if (!top) return;
+  const refuse = (reason) => { undoStack.clear(); renderUndo(); setStatus(undoRefusedMessage(top.label, reason), 'error'); };
+  // Data check first, before touching the document.
+  const chk = canUndo({ entry: top, currentRaw: await rawNow() });
+  if (!chk.ok) { refuse(chk.reason); return; }
   if (top.unoTitle) {
-    const r = await undoLast(top.unoTitle);
-    if (!r || !r.ok) {
-      undoStack.clear();
-      renderUndo();
-      setStatus(undoRefusedMessage(top.label), 'error');
-      return;
-    }
+    const r = await undoLast(top.unoTitle, top.depth);
+    if (!r || !r.ok) { refuse('document'); return; }
   }
   try {
     await writeData(top.dataBefore === null ? serializeToaData(emptyData()) : top.dataBefore);
   } catch (e) {
     undoStack.clear();
     await refresh();
-    setStatus(undoDataFailedMessage(errText(e)), 'error');
+    setStatus(undoDataFailedMessage(errText(e), !!top.unoTitle), 'error');
     return;
   }
   undoStack.pop();
@@ -214,7 +220,7 @@ async function markCitation() {
     setStatus(`Could not save the citation: ${errText(e)}`, 'error');
     return;
   }
-  pushUndo(`Mark “${truncate(label, 30)}”`, 'Mark Citation', before);
+  await pushUndo(`Mark “${truncate(label, 30)}”`, 'Mark Citation', before);
   await refresh();
   setStatus(`Marked "${label}"`);
 }
@@ -234,7 +240,7 @@ async function editCitation(defId) {
   if (!f.data.citation_defs[defId]) { setStatus('That citation no longer exists.', 'error'); return; }
   editDef(f.data, defId, res);
   await writeData(serializeToaData(f.data));
-  pushUndo(`Edit “${truncate(res.short_form, 30)}”`, null, f.rs.toaDataRaw);
+  await pushUndo(`Edit “${truncate(res.short_form, 30)}”`, null, f.rs.toaDataRaw);
   await refresh();
   setStatus(`Updated "${res.short_form}"`);
 }
@@ -266,7 +272,7 @@ async function removeCitation(markName) {
     setStatus(`The citation mark was removed, but the citation data couldn't be updated (${errText(e)}). Check "Needs attention".`, 'error');
     return;
   }
-  pushUndo('Remove citation mark', 'Remove Citation Mark', g.rs.toaDataRaw);
+  await pushUndo('Remove citation mark', 'Remove Citation Mark', g.rs.toaDataRaw);
   await refresh();
   setStatus('Removed the citation mark.');
 }
@@ -281,7 +287,7 @@ async function toggleHighlights() {
   if (g.error) { setStatus(parseErrorStatus(g.error), 'error'); return; }
   g.data.highlights_on = target;
   await writeData(serializeToaData(g.data));
-  pushUndo(target ? 'Highlights on' : 'Highlights off', 'Toggle Citation Highlight', f.rs.toaDataRaw);
+  await pushUndo(target ? 'Highlights on' : 'Highlights off', 'Toggle Citation Highlight', f.rs.toaDataRaw);
   await refresh();
   setStatus(target ? 'Highlights on.' : 'Highlights off.');
 }
@@ -324,7 +330,7 @@ async function buildTable() {
     return;
   }
   const entries = paragraphs.filter((p) => p.kind === 'entry').length;
-  pushUndo('Build table', 'Insert Table of Authorities', beforeRaw);
+  await pushUndo('Build table', 'Insert Table of Authorities', beforeRaw);
   await refresh({ withPages: true });
   setStatus(builtMessage(entries, unresolved.length), unresolved.length ? 'error' : 'info');
 }
@@ -347,7 +353,7 @@ async function manageCategories() {
   if (f.error) { setStatus(parseErrorStatus(f.error), 'error'); return; }
   f.data.custom_categories = custom;
   await writeData(serializeToaData(f.data));
-  pushUndo('Categories', null, f.rs.toaDataRaw);
+  await pushUndo('Categories', null, f.rs.toaDataRaw);
   await refresh();
   setStatus('Categories saved.');
 }
@@ -390,7 +396,7 @@ async function attachMark({ name, markId, renameFirst, res }) {
     }
     addMark(g.data, id, defId);
     await writeData(serializeToaData(g.data));
-    pushUndo(`Link “${truncate(g.data.citation_defs[defId].short_form, 30)}”`, renameFirst ? 'Rename Citation Mark' : null, g.rs.toaDataRaw);
+    await pushUndo(`Link “${truncate(g.data.citation_defs[defId].short_form, 30)}”`, renameFirst ? 'Rename Citation Mark' : null, g.rs.toaDataRaw);
     await refresh();
     setStatus(`Linked to "${g.data.citation_defs[defId].short_form}".`);
     return true;
@@ -435,7 +441,7 @@ async function fixDrift(item, fixId) {
         await refresh(); setStatus(`Mark removed, but the data couldn't be updated (${errText(e)}).`, 'error'); return;
       }
     }
-    pushUndo('Unmark', 'Remove Citation Mark', again.raw);
+    await pushUndo('Unmark', 'Remove Citation Mark', again.raw);
     await refresh();
     setStatus('Removed the mark.');
   } else if (item.kind === 'stale' && fixId === 'clear') {
@@ -445,7 +451,7 @@ async function fixDrift(item, fixId) {
     if (!again) return;
     removeMark(again.data, cur.markId);
     await writeData(serializeToaData(again.data));
-    pushUndo('Clear record', null, again.raw);
+    await pushUndo('Clear record', null, again.raw);
     await refresh();
     setStatus('Cleared.');
   }

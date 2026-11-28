@@ -282,7 +282,13 @@ function remoteSetHighlight(C, on) {
   }
 }
 
-function remoteUndoLast(C, expectedTitle) {
+function remoteUndoDepth(C) {
+  const desktop = uno.idl.com.sun.star.frame.Desktop.create(uno.componentContext);
+  const model = desktop.getCurrentFrame().getController().getModel();
+  try { return Array.from(model.getUndoManager().getAllUndoActionTitles()).length; } catch (e) { throw new Error('undo depth: ' + ((e && (e.Message || e.message)) || String(e))); }
+}
+
+function remoteUndoLast(C, expectedTitle, expectedDepth) {
   const errInfo = (e) => {
     const m = (e && (e.Message || e.message)) || '';
     let t = (e && (e.name || (e.constructor && e.constructor.name))) || '';
@@ -296,11 +302,12 @@ function remoteUndoLast(C, expectedTitle) {
   const possible = step('undo possible', () => um.isUndoPossible());
   const title = possible ? step('undo title', () => um.getCurrentUndoActionTitle()) : null;
   const currentTitle = (title === undefined || title === null) ? null : String(title);
-  if (possible && currentTitle === expectedTitle) {
+  const depth = step('undo depth', () => Array.from(um.getAllUndoActionTitles()).length);
+  if (possible && currentTitle === expectedTitle && depth === expectedDepth) {
     step('undo', () => um.undo());
     return { ok: true };
   }
-  return { ok: false, currentTitle: currentTitle };
+  return { ok: false, currentTitle: currentTitle, depth: depth };
 }
 
 function remoteJumpToMark(C, name) {
@@ -436,4 +443,5 @@ export const renameBookmark = (oldName, newName) => call(remoteRenameBookmark, o
 export const setHighlight = (on) => call(remoteSetHighlight, !!on);
 export const jumpToMark = (name) => call(remoteJumpToMark, name);
 export const insertTable = (paragraphs) => call(remoteInsertTable, paragraphs);
-export const undoLast = (expectedTitle) => call(remoteUndoLast, String(expectedTitle));
+export const undoDepth = () => call(remoteUndoDepth);
+export const undoLast = (expectedTitle, expectedDepth) => call(remoteUndoLast, String(expectedTitle), expectedDepth);

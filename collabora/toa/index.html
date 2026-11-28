@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Table of Authorities</title>
 <!-- PERMANENT LOADER: never edit. Collabora serves extension files with a year-long cache, so this
-     page only fetches version.json (no-store) and redirects into the versioned folder v<ver>/. -->
+     page only fetches version.json (no-store; falls back to ver.js, retries 3x) and redirects into the versioned folder v<ver>/. -->
 <style>
   body { font: 15px system-ui, sans-serif; margin: 12px; }
   button { min-height: 44px; padding: 0 16px; font-size: 16px; }
@@ -18,19 +18,43 @@
 (function () {
   var msg = document.getElementById('msg');
   var retry = document.getElementById('retry');
+  var OK = /^[A-Za-z0-9._-]+$/;
+  var BACKOFF = [300, 800, 1500];
+  function enter(v) {
+    if (!OK.test(String(v || ''))) throw new Error('bad version');
+    location.replace('v' + v + '/panel.html' + location.search + location.hash);
+  }
+  function viaFetch() {
+    return fetch('version.json?t=' + Date.now(), { cache: 'no-store' })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (j) { return String(j && j.v || ''); });
+  }
+  // Fallback: ver.js sets window.TOA_VERSION (works even when a fetch of version.json is cut off).
+  function viaScript() {
+    return new Promise(function (res, rej) {
+      var sc = document.createElement('script');
+      sc.onload = function () { sc.remove(); res(String(window.TOA_VERSION || '')); };
+      sc.onerror = function () { sc.remove(); rej(new Error('ver.js failed')); };
+      sc.src = 'ver.js?t=' + Date.now();
+      document.head.appendChild(sc);
+    });
+  }
+  function attempt(n) {
+    return viaFetch().catch(function () { return viaScript(); }).then(function (v) {
+      if (!OK.test(v)) throw new Error('bad version');
+      return v;
+    }).catch(function (e) {
+      if (n >= BACKOFF.length) throw e;
+      return new Promise(function (r) { setTimeout(r, BACKOFF[n]); }).then(function () { return attempt(n + 1); });
+    });
+  }
   function go() {
     retry.hidden = true;
     msg.textContent = 'Loading…';
-    fetch('version.json?t=' + Date.now(), { cache: 'no-store' })
-      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
-      .then(function (j) {
-        if (!j || !/^[A-Za-z0-9._-]+$/.test(String(j.v || ''))) throw new Error('bad version');
-        location.replace('v' + j.v + '/panel.html' + location.search);
-      })
-      .catch(function () {
-        msg.textContent = 'Could not load the TOA panel (version check failed).';
-        retry.hidden = false;
-      });
+    attempt(0).then(enter).catch(function () {
+      msg.textContent = 'Could not load the TOA panel (version check failed).';
+      retry.hidden = false;
+    });
   }
   retry.onclick = go;
   go();

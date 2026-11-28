@@ -138,6 +138,11 @@ Documents created with version 1.0.0 are migrated automatically the first time t
 
 ## Changelog
 
+### 1.3.0
+- **New: Collabora Online / iPad version** — mark citations and build the Table of Authorities in Nextcloud with Collabora Online, including on an iPad. A sidebar panel offers all the desktop commands plus a panel Undo and a "Needs attention" list that flags and repairs citation marks that have drifted out of sync (including citations pasted in Collabora, which keep their highlight but lose their mark). Documents work in both editors. See [Collabora Online / iPad](#collabora-online--ipad) for setup and known limitations.
+- **Fixed Manage Categories** — the dialog no longer fails with `AttributeError: ActionCommand` when opened.
+- Known gap: tables built on the iPad use the pre-1.2.0 table marker, so the desktop's in-place rebuild doesn't recognise them yet (it warns and inserts a new table); tables built on the desktop are likewise not rebuilt in place from the iPad.
+
 ### 1.2.0
 - **Rebuild in place** — running Build Table of Authorities again now updates the existing table instead of inserting a duplicate. (A table built under 1.1.0 or earlier still gets one old-style "insert a second table" warning the first time it's rebuilt under 1.2.0.)
 - **Fixed Remove Citation** — Remove Citation no longer fails with an error dialog; it was crashing on every use in recent LibreOffice versions.

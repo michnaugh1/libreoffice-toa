@@ -15,9 +15,23 @@ RESTART=1
 echo "== tests"
 (cd "$HERE" && node --test tests/)
 
+# Version = short HEAD (+ timestamp if collabora/ is dirty). Files live in v<ver>/ because Collabora
+# serves extension files with a year-long cache; the permanent loader reads version.json (no-store).
+VER="$(git -C "$HERE" rev-parse --short HEAD)"
+if [[ -n "$(git -C "$HERE" status --porcelain -- "$HERE")" ]]; then VER="$VER-$(date +%s)"; fi
+echo "== version $VER"
+
 echo "== rsync"
-"${SSH[@]}" "$HOST" "mkdir -p $REMOTE_DIR"
-rsync -a --delete -e "ssh -o BatchMode=yes" "$HERE/toa/" "$HOST:$REMOTE_DIR"
+RSH="ssh -o BatchMode=yes"
+"${SSH[@]}" "$HOST" "mkdir -p ${REMOTE_DIR}v$VER"
+rsync -a --delete -e "$RSH" --exclude=/index.html --exclude=/manifest.json --exclude=/version.json \
+  "$HERE/toa/" "$HOST:${REMOTE_DIR}v$VER/"
+# Root files (no --delete here, so v*/ dirs are untouched).
+TMPV="$(mktemp -d)"; printf '{"v":"%s"}\n' "$VER" > "$TMPV/version.json"
+rsync -a -e "$RSH" "$HERE/toa/index.html" "$HERE/toa/manifest.json" "$HERE/toa/icon.png" "$TMPV/version.json" "$HOST:$REMOTE_DIR"
+rm -rf "$TMPV"
+# Prune: keep the 3 newest v*/ dirs.
+"${SSH[@]}" "$HOST" "cd $REMOTE_DIR && ls -dt v*/ 2>/dev/null | tail -n +4 | xargs -r rm -rf --"
 
 if [[ $RESTART -eq 1 ]]; then
   echo "== restart $CONTAINER"
@@ -36,3 +50,13 @@ echo "== curl manifest"
 code="$(curl -sS -o /dev/null -w '%{http_code}' "$URL")"
 if [[ "$code" != "200" ]]; then echo "FAIL: manifest HTTP $code" >&2; exit 1; fi
 echo "OK: manifest 200"
+
+BASE="${URL%manifest.json}"
+for p in index.html version.json "v$VER/panel.html" "v$VER/js/panel.js" "v$VER/dialogs/confirm.html"; do
+  code="$(curl -sS -o /dev/null -w '%{http_code}' "$BASE$p")"
+  echo "$code  $p"
+  [[ "$code" == "200" ]] || { echo "FAIL: $p HTTP $code" >&2; exit 1; }
+done
+echo "version.json: $(curl -sS "$BASE""version.json")"
+curl -sSI "$BASE""version.json" | grep -i '^cache-control'
+echo "OK: deployed v$VER"

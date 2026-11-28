@@ -140,3 +140,17 @@ test('read gate: in-order completions are both applied', () => {
   assert.equal(g.accept(r2), true);
   assert.equal(g.accept(r2), false);
 });
+
+import { versionDir, dialogUrl } from '../toa/js/panel-util.js';
+
+test('versionDir finds the v<ver> segment after /extensions/<id>/', () => {
+  assert.equal(versionDir('/browser/201368fc8d/extensions/toa/va1b2c3-17000/panel.html'), 'va1b2c3-17000');
+  assert.equal(versionDir('/browser/x/extensions/toa/v1/dialogs/mark.html'), 'v1');
+  assert.equal(versionDir('/extensions/toa/index.html'), '');
+  assert.equal(versionDir(undefined), '');
+});
+
+test('dialogUrl prefixes the version dir, or not when unversioned', () => {
+  assert.equal(dialogUrl('/b/extensions/toa/vabc/panel.html', 'mark'), 'vabc/dialogs/mark.html');
+  assert.equal(dialogUrl('/b/extensions/toa/panel.html', 'mark'), 'dialogs/mark.html');
+});

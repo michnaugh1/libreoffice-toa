@@ -4,33 +4,37 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Table of Authorities</title>
-<link rel="stylesheet" href="panel.css">
-<script src="../cool.js"></script>
+<!-- PERMANENT LOADER: never edit. Collabora serves extension files with a year-long cache, so this
+     page only fetches version.json (no-store) and redirects into the versioned folder v<ver>/. -->
+<style>
+  body { font: 15px system-ui, sans-serif; margin: 12px; }
+  button { min-height: 44px; padding: 0 16px; font-size: 16px; }
+</style>
 </head>
 <body>
-<div id="actions">
-  <div class="row">
-    <button id="btn-mark" disabled>Mark Citation</button>
-    <button id="btn-build" disabled>Build TOA</button>
-  </div>
-  <div class="row">
-    <button id="btn-hl" disabled>Highlights</button>
-    <button id="btn-cats" disabled>Categories</button>
-  </div>
-</div>
-<div id="cursor-row" hidden>
-  <div id="cursor-label"></div>
-  <div class="row">
-    <button id="btn-edit" disabled>Edit</button>
-    <button id="btn-remove" disabled>Remove this mark</button>
-  </div>
-</div>
-<div id="status" role="status"></div>
-<button id="hint" type="button" hidden></button>
-<div id="attention" hidden></div>
-<input id="filter" type="search" placeholder="Filter citations" autocomplete="off" autocapitalize="off" spellcheck="false">
-<div id="list" role="list"></div>
-<div id="dev"><a href="dev.html">Developer checks</a> <span id="cursor-diag" style="color:#888"></span></div> <!-- cursor-diag is TEMPORARY (Task 11 removes) -->
-<script type="module" src="js/panel.js"></script>
+<div id="msg">Loading…</div>
+<button id="retry" type="button" hidden>Retry</button>
+<script>
+(function () {
+  var msg = document.getElementById('msg');
+  var retry = document.getElementById('retry');
+  function go() {
+    retry.hidden = true;
+    msg.textContent = 'Loading…';
+    fetch('version.json?t=' + Date.now(), { cache: 'no-store' })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (j) {
+        if (!j || !/^[A-Za-z0-9._-]+$/.test(String(j.v || ''))) throw new Error('bad version');
+        location.replace('v' + j.v + '/panel.html' + location.search);
+      })
+      .catch(function () {
+        msg.textContent = 'Could not load the TOA panel (version check failed).';
+        retry.hidden = false;
+      });
+  }
+  retry.onclick = go;
+  go();
+})();
+</script>
 </body>
 </html>

@@ -109,3 +109,15 @@ export function createReadGate() {
     },
   };
 }
+
+// Version folder (e.g. "v1a2b3c4") of a page served from /extensions/toa/v<ver>/..., or ''.
+export function versionDir(pathname) {
+  const m = /\/extensions\/[^/]+\/(v[^/]+)\//.exec(String(pathname || ''));
+  return m ? m[1] : '';
+}
+
+// Dialog URL as the HOST resolves it (relative to the extension base, /extensions/toa/).
+export function dialogUrl(pathname, name) {
+  const v = versionDir(pathname);
+  return `${v ? v + '/' : ''}dialogs/${name}.html`;
+}

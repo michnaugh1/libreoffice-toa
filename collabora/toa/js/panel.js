@@ -80,15 +80,18 @@ function mergePages(rs, withPages) {
 }
 
 let seq = 0;
-export async function refresh({ withPages = false } = {}) {
+export async function refresh({ withPages = false, quiet = false } = {}) {
   const mine = ++seq;
   const ticket = readGate.start();
-  renderCursor($('cursor-row'), $('cursor-label'), ''); // never show a stale label while reading
+  if (!quiet) renderCursor($('cursor-row'), $('cursor-label'), ''); // never show a stale label while reading
   let rs;
   try {
     rs = await readState({ withPages });
   } catch (e) {
-    if (mine === seq) setStatus(`Could not read the document: ${e && e.message ? e.message : e}`, 'error');
+    if (mine !== seq) return;
+    if (quiet) {
+      if (readGate.accept(ticket)) { state.cursorMarkName = null; renderCursor($('cursor-row'), $('cursor-label'), ''); }
+    } else setStatus(`Could not read the document: ${e && e.message ? e.message : e}`, 'error');
     return;
   }
   if (mine !== seq) return; // a newer refresh superseded this one
@@ -453,23 +456,13 @@ function init() {
   $('btn-hl').onclick = () => guarded(toggleHighlights);
   $('hint').onclick = () => guarded(toggleHighlights);
   $('filter').addEventListener('input', (e) => { ui.filter = e.target.value; if (state.data) render(); });
-  const quiet = debounce(() => refresh({ withPages: false }), 1500);
-  try {
-    window.cool.document.onModified = quiet;
-  } catch (e) { /* listeners are best-effort */ }
+  // onModified never fires on this Collabora build; onSelectionChanged does (also after edits),
+  // so the debounced selection handler does a full list + cursor refresh from one read.
   const onCursor = debounce(async () => {
-    const ticket = readGate.start();
-    let rs;
-    try { rs = await readState({ withPages: false }); } catch (e) {
-      if (readGate.accept(ticket)) { state.cursorMarkName = null; renderCursor($('cursor-row'), $('cursor-label'), ''); }
-      return;
-    }
-    if (!readGate.accept(ticket)) return; // a read started after this one already applied
-    state.cursorMarkName = rs.cursorMarkName || null;
-    const text = cursorText();
-    renderCursor($('cursor-row'), $('cursor-label'), text);
+    await refresh({ withPages: false, quiet: true });
     // TEMPORARY diagnostic (Task 11 removes it).
     cursorUpdates++;
+    const text = cursorText();
     $('cursor-diag').textContent = `cursor updates: ${cursorUpdates} · last: ${text || 'none'}`;
   }, 400);
   try {

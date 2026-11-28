@@ -1,13 +1,13 @@
 // Persistent TOA panel: state, refresh cycle, wiring. Later tasks add command handlers here.
-import { readState, jumpToMark, markSelection, removeMarkBookmark, renameBookmark, writeData, setHighlight, insertTable } from './uno-ops.js';
+import { readState, jumpToMark, markSelection, removeMarkBookmark, renameBookmark, writeData, setHighlight, insertTable, undoLast } from './uno-ops.js';
 import { buildTableParagraphs } from './toa-layout.js';
 import { parseToaData, serializeToaData, DEFAULT_PASSIM_THRESHOLD, newId, bookmarkName, newDef, editDef, addMark, removeMark, allCategories } from './model.js';
 import { openDialog } from './dialog-io.js';
 import { classifyBookmarks, driftCount, panelGroups } from './drift.js';
-import { debounce, parseErrorStatus, truncate, unwrapDialogResult, validateMarkResult, otherMarksCount, removeMessage, hintVisible, toggleLabel, createReadGate, WORD_SAVE_HINT, parseThreshold, pagesByMarkId, driftWarning, builtMessage, DUPLICATE_TABLE_MESSAGE, NO_MARKS_STATUS, NO_PAGES_STATUS } from './panel-util.js';
+import { debounce, parseErrorStatus, truncate, unwrapDialogResult, validateMarkResult, otherMarksCount, removeMessage, hintVisible, toggleLabel, createReadGate, WORD_SAVE_HINT, parseThreshold, pagesByMarkId, driftWarning, builtMessage, DUPLICATE_TABLE_MESSAGE, NO_MARKS_STATUS, NO_PAGES_STATUS, createUndoStack, undoButtonState, undoRefusedMessage, undidMessage, undoDataFailedMessage } from './panel-util.js';
 import { renderList, renderAttention, renderCursor } from './panel-view.js';
 import { addCategory, usageCounts, driftItems } from './categories.js';
-import { DEFAULT_CATEGORIES } from './model.js';
+import { DEFAULT_CATEGORIES, emptyData } from './model.js';
 
 export const state = { data: null, parseError: null, classified: null, readState: null, cursorMarkName: null };
 const readGate = createReadGate(); // orders every read that may set the cursor mark name
@@ -25,7 +25,21 @@ export function setStatus(text, kind = 'info') {
 // Buttons whose handlers arrive in later tasks; all are mutating, so gate on canWrite().
 const MUTATING = ['btn-mark', 'btn-build', 'btn-hl', 'btn-cats', 'btn-edit', 'btn-remove'];
 const WIRED = ['btn-mark', 'btn-build', 'btn-edit', 'btn-hl', 'btn-remove', 'btn-cats'];
+const undoStack = createUndoStack();
+function renderUndo() {
+  const st = undoButtonState(undoStack.peek(), canWrite());
+  $('btn-undo').textContent = st.label;
+  $('btn-undo').disabled = st.disabled;
+}
+// Push only after an action fully succeeded. dataBefore is the raw TOA_DATA read just before it.
+function pushUndo(label, unoTitle, dataBefore) {
+  undoStack.push({ label, unoTitle, dataBefore: dataBefore === undefined ? null : dataBefore });
+  renderUndo();
+}
+const rawNow = async () => (await readState({ withPages: false })).toaDataRaw;
+
 function syncButtons() {
+  renderUndo();
   for (const id of MUTATING) $(id).disabled = !(WIRED.includes(id) && canWrite());
   $('hint').disabled = !canWrite();
 }
@@ -123,6 +137,31 @@ async function guarded(fn) {
   try { await fn(); } catch (e) { setStatus(`Failed: ${errText(e)}`, 'error'); } finally { busy = false; }
 }
 
+async function undoTop() {
+  const top = undoStack.peek();
+  if (!top) return;
+  if (top.unoTitle) {
+    const r = await undoLast(top.unoTitle);
+    if (!r || !r.ok) {
+      undoStack.clear();
+      renderUndo();
+      setStatus(undoRefusedMessage(top.label), 'error');
+      return;
+    }
+  }
+  try {
+    await writeData(top.dataBefore === null ? serializeToaData(emptyData()) : top.dataBefore);
+  } catch (e) {
+    undoStack.clear();
+    await refresh();
+    setStatus(undoDataFailedMessage(errText(e)), 'error');
+    return;
+  }
+  undoStack.pop();
+  await refresh();
+  setStatus(undidMessage(top.label));
+}
+
 async function runDialog(input, size, name = 'mark') {
   try {
     return unwrapDialogResult(await openDialog(name, input, size));
@@ -148,6 +187,7 @@ async function markCitation() {
     return;
   }
   const name = bookmarkName(newId());
+  const before = await rawNow();
   const m = await markSelection(name);
   if (!m.ok) {
     if (m.reason === 'no-selection') setStatus('Select the full citation text first.', 'error');
@@ -174,6 +214,7 @@ async function markCitation() {
     setStatus(`Could not save the citation: ${errText(e)}`, 'error');
     return;
   }
+  pushUndo(`Mark “${truncate(label, 30)}”`, 'Mark Citation', before);
   await refresh();
   setStatus(`Marked "${label}"`);
 }
@@ -193,6 +234,7 @@ async function editCitation(defId) {
   if (!f.data.citation_defs[defId]) { setStatus('That citation no longer exists.', 'error'); return; }
   editDef(f.data, defId, res);
   await writeData(serializeToaData(f.data));
+  pushUndo(`Edit “${truncate(res.short_form, 30)}”`, null, f.rs.toaDataRaw);
   await refresh();
   setStatus(`Updated "${res.short_form}"`);
 }
@@ -224,6 +266,7 @@ async function removeCitation(markName) {
     setStatus(`The citation mark was removed, but the citation data couldn't be updated (${errText(e)}). Check "Needs attention".`, 'error');
     return;
   }
+  pushUndo('Remove citation mark', 'Remove Citation Mark', g.rs.toaDataRaw);
   await refresh();
   setStatus('Removed the citation mark.');
 }
@@ -238,6 +281,7 @@ async function toggleHighlights() {
   if (g.error) { setStatus(parseErrorStatus(g.error), 'error'); return; }
   g.data.highlights_on = target;
   await writeData(serializeToaData(g.data));
+  pushUndo(target ? 'Highlights on' : 'Highlights off', 'Toggle Citation Highlight', f.rs.toaDataRaw);
   await refresh();
   setStatus(target ? 'Highlights on.' : 'Highlights off.');
 }
@@ -271,6 +315,7 @@ async function buildTable() {
     return;
   }
   data.passim_threshold = threshold;
+  const beforeRaw = rs.toaDataRaw;
   await writeData(serializeToaData(data));
   const r = await insertTable(paragraphs);
   if (!r || !r.ok) {
@@ -279,6 +324,7 @@ async function buildTable() {
     return;
   }
   const entries = paragraphs.filter((p) => p.kind === 'entry').length;
+  pushUndo('Build table', 'Insert Table of Authorities', beforeRaw);
   await refresh({ withPages: true });
   setStatus(builtMessage(entries, unresolved.length), unresolved.length ? 'error' : 'info');
 }
@@ -301,6 +347,7 @@ async function manageCategories() {
   if (f.error) { setStatus(parseErrorStatus(f.error), 'error'); return; }
   f.data.custom_categories = custom;
   await writeData(serializeToaData(f.data));
+  pushUndo('Categories', null, f.rs.toaDataRaw);
   await refresh();
   setStatus('Categories saved.');
 }
@@ -316,7 +363,7 @@ async function findDrift(kind, key) {
   const item = kind === 'stale' ? c.stale.find((s) => s.markId === key)
     : (kind === 'copy' ? c.copies : c.orphans).find((x) => x.name === key);
   if (!item) { setStatus(NO_LONGER); await refresh(); return null; }
-  return { data: f.data, item };
+  return { data: f.data, item, raw: f.rs.toaDataRaw };
 }
 
 const pickDef = (data, text, title) => runDialog(
@@ -343,6 +390,7 @@ async function attachMark({ name, markId, renameFirst, res }) {
     }
     addMark(g.data, id, defId);
     await writeData(serializeToaData(g.data));
+    pushUndo(`Link “${truncate(g.data.citation_defs[defId].short_form, 30)}”`, renameFirst ? 'Rename Citation Mark' : null, g.rs.toaDataRaw);
     await refresh();
     setStatus(`Linked to "${g.data.citation_defs[defId].short_form}".`);
     return true;
@@ -387,6 +435,7 @@ async function fixDrift(item, fixId) {
         await refresh(); setStatus(`Mark removed, but the data couldn't be updated (${errText(e)}).`, 'error'); return;
       }
     }
+    pushUndo('Unmark', 'Remove Citation Mark', again.raw);
     await refresh();
     setStatus('Removed the mark.');
   } else if (item.kind === 'stale' && fixId === 'clear') {
@@ -396,6 +445,7 @@ async function fixDrift(item, fixId) {
     if (!again) return;
     removeMark(again.data, cur.markId);
     await writeData(serializeToaData(again.data));
+    pushUndo('Clear record', null, again.raw);
     await refresh();
     setStatus('Cleared.');
   }
@@ -453,6 +503,7 @@ function init() {
   });
   $('btn-cats').onclick = () => guarded(manageCategories);
   $('btn-build').onclick = () => guarded(buildTable);
+  $('btn-undo').onclick = () => guarded(undoTop);
   $('btn-hl').onclick = () => guarded(toggleHighlights);
   $('hint').onclick = () => guarded(toggleHighlights);
   $('filter').addEventListener('input', (e) => { ui.filter = e.target.value; if (state.data) render(); });

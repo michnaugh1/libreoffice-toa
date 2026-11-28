@@ -154,3 +154,43 @@ test('dialogUrl prefixes the version dir, or not when unversioned', () => {
   assert.equal(dialogUrl('/b/extensions/toa/vabc/panel.html', 'mark'), 'vabc/dialogs/mark.html');
   assert.equal(dialogUrl('/b/extensions/toa/panel.html', 'mark'), 'dialogs/mark.html');
 });
+
+import { createUndoStack, undoButtonState, undoRefusedMessage, undidMessage, undoDataFailedMessage, UNDO_MAX } from '../toa/js/panel-util.js';
+
+test('undo stack: push/peek/pop/clear', () => {
+  const st = createUndoStack();
+  assert.equal(st.peek(), null);
+  assert.equal(st.pop(), null);
+  st.push({ label: 'a', unoTitle: null, dataBefore: null });
+  st.push({ label: 'b', unoTitle: 'Mark Citation', dataBefore: '{}' });
+  assert.equal(st.peek().label, 'b');
+  assert.equal(st.pop().label, 'b');
+  assert.equal(st.size(), 1);
+  st.clear();
+  assert.equal(st.size(), 0);
+  assert.equal(st.peek(), null);
+});
+
+test('undo stack caps at 20, dropping the oldest', () => {
+  assert.equal(UNDO_MAX, 20);
+  const st = createUndoStack();
+  for (let i = 0; i < 25; i++) st.push({ label: String(i), unoTitle: null, dataBefore: null });
+  assert.equal(st.size(), 20);
+  assert.equal(st.peek().label, '24');
+  let last;
+  while (st.size()) last = st.pop();
+  assert.equal(last.label, '5');
+});
+
+test('undoButtonState: label and disabled', () => {
+  assert.deepEqual(undoButtonState(null, true), { label: 'Undo', disabled: true });
+  assert.deepEqual(undoButtonState({ label: 'Mark “X”' }, true), { label: 'Undo: Mark “X”', disabled: false });
+  assert.equal(undoButtonState({ label: 'x' }, false).disabled, true);
+  assert.equal(undoButtonState({ label: 'x'.repeat(60) }, true).label, 'Undo: ' + 'x'.repeat(40) + '…');
+});
+
+test('undo status messages', () => {
+  assert.equal(undoRefusedMessage('Mark “A”'), "Can't undo “Mark “A””: the document has changed since then.");
+  assert.equal(undidMessage('Build table'), 'Undid “Build table”.');
+  assert.match(undoDataFailedMessage('boom'), /undone, but the citation data couldn't be restored \(boom\).*Needs attention/);
+});

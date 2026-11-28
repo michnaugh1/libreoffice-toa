@@ -282,6 +282,27 @@ function remoteSetHighlight(C, on) {
   }
 }
 
+function remoteUndoLast(C, expectedTitle) {
+  const errInfo = (e) => {
+    const m = (e && (e.Message || e.message)) || '';
+    let t = (e && (e.name || (e.constructor && e.constructor.name))) || '';
+    if (!t || t === 'Object') { try { t = Object.keys(e || {}).join(',') ? '{' + Object.keys(e).join(',') + '}' : ''; } catch (x) { t = ''; } }
+    return (t ? t + ' ' : '') + (m || String(e));
+  };
+  const step = (label, fn) => { try { return fn(); } catch (e) { throw new Error(label + ': ' + errInfo(e)); } };
+  const desktop = uno.idl.com.sun.star.frame.Desktop.create(uno.componentContext);
+  const model = desktop.getCurrentFrame().getController().getModel();
+  const um = step('undo manager', () => model.getUndoManager());
+  const possible = step('undo possible', () => um.isUndoPossible());
+  const title = possible ? step('undo title', () => um.getCurrentUndoActionTitle()) : null;
+  const currentTitle = (title === undefined || title === null) ? null : String(title);
+  if (possible && currentTitle === expectedTitle) {
+    step('undo', () => um.undo());
+    return { ok: true };
+  }
+  return { ok: false, currentTitle: currentTitle };
+}
+
 function remoteJumpToMark(C, name) {
   const desktop = uno.idl.com.sun.star.frame.Desktop.create(uno.componentContext);
   const ctrl = desktop.getCurrentFrame().getController();
@@ -415,3 +436,4 @@ export const renameBookmark = (oldName, newName) => call(remoteRenameBookmark, o
 export const setHighlight = (on) => call(remoteSetHighlight, !!on);
 export const jumpToMark = (name) => call(remoteJumpToMark, name);
 export const insertTable = (paragraphs) => call(remoteInsertTable, paragraphs);
+export const undoLast = (expectedTitle) => call(remoteUndoLast, String(expectedTitle));

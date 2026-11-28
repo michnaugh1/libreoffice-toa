@@ -121,3 +121,29 @@ export function dialogUrl(pathname, name) {
   const v = versionDir(pathname);
   return `${v ? v + '/' : ''}dialogs/${name}.html`;
 }
+
+// ---- Undo (session-only) ----
+export const UNDO_MAX = 20;
+
+// Entries: { label, unoTitle | null, dataBefore (raw TOA_DATA string | null) }.
+export function createUndoStack(max = UNDO_MAX) {
+  let items = [];
+  return {
+    push(entry) { items.push(entry); if (items.length > max) items = items.slice(items.length - max); },
+    peek() { return items.length ? items[items.length - 1] : null; },
+    pop() { return items.pop() || null; },
+    clear() { items = []; },
+    size() { return items.length; },
+  };
+}
+
+export function undoButtonState(top, canWrite) {
+  return {
+    label: top ? `Undo: ${truncate(top.label)}` : 'Undo',
+    disabled: !top || !canWrite,
+  };
+}
+
+export const undoRefusedMessage = (label) => `Can't undo “${label}”: the document has changed since then.`;
+export const undidMessage = (label) => `Undid “${label}”.`;
+export const undoDataFailedMessage = (err) => `The document change was undone, but the citation data couldn't be restored (${err}). Check "Needs attention".`;

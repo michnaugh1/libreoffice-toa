@@ -53,10 +53,16 @@ echo "OK: manifest 200"
 
 BASE="${URL%manifest.json}"
 for p in index.html version.json "v$VER/panel.html" "v$VER/js/panel.js" "v$VER/dialogs/confirm.html"; do
-  code="$(curl -sS -o /dev/null -w '%{http_code}' "$BASE$p")"
+  code="$(curl -sS -o /dev/null -w '%{http_code}' "$BASE$p" 2>/dev/null || true)"   # tolerate curl 92 (see below)
   echo "$code  $p"
   [[ "$code" == "200" ]] || { echo "FAIL: $p HTTP $code" >&2; exit 1; }
 done
-echo "version.json: $(curl -sS "$BASE""version.json")"
-curl -sSI "$BASE""version.json" | grep -i '^cache-control'
+# Collabora resets the HTTP/2 stream on tiny files (curl exit 92) even with a complete body, so
+# accept a non-zero curl exit as long as the body parses as JSON with the deployed version.
+vbody="$(curl -sS "$BASE""version.json" 2>/dev/null || true)"
+echo "version.json: $vbody"
+if ! printf '%s' "$vbody" | python3 -c 'import sys,json; sys.exit(0 if json.load(sys.stdin).get("v")==sys.argv[1] else 1)' "$VER" 2>/dev/null; then
+  echo "FAIL: version.json does not report v=$VER" >&2; exit 1
+fi
+curl -sSI "$BASE""version.json" 2>/dev/null | grep -i '^cache-control' || true
 echo "OK: deployed v$VER"

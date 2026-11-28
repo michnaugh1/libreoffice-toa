@@ -17,7 +17,7 @@ const call = (fn, ...args) => globalThis.cool.callRemote(fn, C, ...args);
 
 // ---- remote functions (each repeats its own small helpers) ------------------------------
 
-function remoteReadState(C, withPages) {
+function remoteReadState(C, withPages, scan) {
   const desktop = uno.idl.com.sun.star.frame.Desktop.create(uno.componentContext);
   const ctrl = desktop.getCurrentFrame().getController();
   const model = ctrl.getModel();
@@ -25,7 +25,7 @@ function remoteReadState(C, withPages) {
   const vc = ctrl.getViewCursor();
   const res = {
     toaDataRaw: null, bookmarks: [], cursorMarkName: null,
-    highlightOn: null, hasTableBookmark: false, selectionText: '',
+    highlightOn: null, hasTableBookmark: false, selectionText: '', unmarked: null,
   };
 
   try {
@@ -60,6 +60,74 @@ function remoteReadState(C, withPages) {
         break;
       }
     } catch (e) { /* skip */ }
+  }
+
+  // Optional scan: maximal runs of citation-styled text in BODY paragraphs (top-level enumeration;
+  // tables, frames, headers/footers and footnotes are NOT scanned) that no TOA_ bookmark contains.
+  // Runs also break at bookmark portions, so a paste next to a marked citation is its own run.
+  if (scan) {
+    res.unmarked = [];
+    try {
+      const anchors = [];
+      for (const name of names) { try { anchors.push(bms.getByName(name).getAnchor()); } catch (e) { /* skip */ } }
+      const contained = (range) => {
+        for (const a of anchors) {
+          try {
+            if (text.compareRegionStarts(a, range) >= 0 && text.compareRegionEnds(a, range) <= 0) return true;
+          } catch (e) { /* different text object */ }
+        }
+        return false;
+      };
+      const penum = text.createEnumeration();
+      let paraIndex = -1;
+      while (penum.hasMoreElements() && res.unmarked.length < 200) {
+        const para = penum.nextElement();
+        paraIndex++;
+        let isPara = false;
+        try { isPara = para.supportsService('com.sun.star.text.Paragraph'); } catch (e) { isPara = false; }
+        if (!isPara) continue;
+        let offset = 0;
+        let run = null;
+        const flush = () => {
+          if (!run) return;
+          const r = run;
+          run = null;
+          try {
+            const cur = text.createTextCursorByRange(r.first.getStart());
+            cur.gotoRange(r.last.getEnd(), true);
+            if (!contained(cur)) {
+              const t = String(cur.getString());
+              if (t.trim() !== '' && res.unmarked.length < 200) {
+                res.unmarked.push({ paraIndex: paraIndex, start: r.start, length: r.length, text: t });
+              }
+            }
+          } catch (e) { /* skip run */ }
+        };
+        const portions = para.createEnumeration();
+        while (portions.hasMoreElements()) {
+          const portion = portions.nextElement();
+          let ptype = 'Text';
+          try { ptype = String(portion.getPropertyValue('PortionType')); } catch (e) { ptype = 'Text'; }
+          const str = String(portion.getString());
+          if (ptype === 'Text') {
+            let styled = false;
+            try { styled = portion.getPropertyValue('CharStyleName') === C.STYLE; } catch (e) { styled = false; }
+            if (styled && str.length > 0) {
+              if (!run) run = { first: portion, last: portion, start: offset, length: 0 };
+              run.last = portion;
+              run.length += str.length;
+            } else if (str.length > 0) flush();
+            offset += str.length;
+          } else if (ptype === 'Bookmark' || ptype === 'ReferenceMark' || ptype === 'DocumentIndexMark') {
+            flush(); // zero-width boundary
+          } else {
+            flush();
+            offset += 1; // field / footnote anchor / etc.: one character position
+          }
+        }
+        flush();
+      }
+    } catch (e) { /* leave whatever was found */ }
   }
 
   // Save the cursor (start and end) before pages move it. Ranges come from the view cursor's
@@ -164,6 +232,99 @@ function remoteMarkSelection(C, name) {
       return { ok: false, reason: 'insert-failed', detail: msg(e) };
     }
     return { ok: true, text: selText };
+  } finally {
+    if (inCtx) um.leaveUndoContext();
+  }
+}
+
+function remoteMarkRange(C, paraIndex, start, length, expectedText, name) {
+  const desktop = uno.idl.com.sun.star.frame.Desktop.create(uno.componentContext);
+  const model = desktop.getCurrentFrame().getController().getModel();
+  const msg = (e) => String((e && (e.Message || e.message)) || e);
+  const loc = (function () {
+    const text = model.getText();
+    const penum = text.createEnumeration();
+    let para = null;
+    let i = -1;
+    while (penum.hasMoreElements()) {
+      const el = penum.nextElement();
+      i++;
+      if (i === paraIndex) { para = el; break; }
+    }
+    if (!para) return { reason: 'moved' };
+    try { if (!para.supportsService('com.sun.star.text.Paragraph')) return { reason: 'moved' }; } catch (e) { return { reason: 'moved' }; }
+    const cur = text.createTextCursorByRange(para.getStart());
+    const move = (n, expand) => {
+      let left = n;
+      while (left > 0) {
+        const k = Math.min(left, 30000);
+        if (!cur.goRight(k, expand)) return false;
+        left -= k;
+      }
+      return true;
+    };
+    if (!move(start, false) || !move(length, true)) return { reason: 'moved' };
+    if (String(cur.getString()) !== expectedText) return { reason: 'moved' };
+    return { cursor: cur, text: text };
+  })();
+  if (!loc.cursor) return { ok: false, reason: loc.reason };
+  const um = model.getUndoManager();
+  let inCtx = false;
+  try { um.enterUndoContext('Mark Citation'); inCtx = true; } catch (e) { /* unsupported */ }
+  try {
+    const bm = model.createInstance('com.sun.star.text.Bookmark');
+    bm.setName(name);
+    loc.text.insertTextContent(loc.cursor, bm, true);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, reason: 'insert-failed', detail: msg(e) };
+  } finally {
+    if (inCtx) um.leaveUndoContext();
+  }
+}
+
+function remoteClearRangeStyle(C, paraIndex, start, length, expectedText) {
+  const errInfo = (e) => String((e && (e.Message || e.message)) || e);
+  const clearCharStyle = (cur) => {
+    const errs = [];
+    try { cur.setPropertyToDefault('CharStyleName'); return; } catch (e) { errs.push(errInfo(e)); }
+    try { cur.setPropertyValue('CharStyleName', 'Standard'); return; } catch (e) { errs.push(errInfo(e)); }
+    try { cur.setPropertyValue('CharStyleName', ''); return; } catch (e) { errs.push(errInfo(e)); }
+    throw new Error('clear style failed (' + errs.join('; ') + ')');
+  };
+  const desktop = uno.idl.com.sun.star.frame.Desktop.create(uno.componentContext);
+  const model = desktop.getCurrentFrame().getController().getModel();
+  const text = model.getText();
+  const penum = text.createEnumeration();
+  let para = null;
+  let i = -1;
+  while (penum.hasMoreElements()) {
+    const el = penum.nextElement();
+    i++;
+    if (i === paraIndex) { para = el; break; }
+  }
+  if (!para) return { ok: false, reason: 'moved' };
+  try { if (!para.supportsService('com.sun.star.text.Paragraph')) return { ok: false, reason: 'moved' }; } catch (e) { return { ok: false, reason: 'moved' }; }
+  const cur = text.createTextCursorByRange(para.getStart());
+  const move = (n, expand) => {
+    let left = n;
+    while (left > 0) {
+      const k = Math.min(left, 30000);
+      if (!cur.goRight(k, expand)) return false;
+      left -= k;
+    }
+    return true;
+  };
+  if (!move(start, false) || !move(length, true)) return { ok: false, reason: 'moved' };
+  if (String(cur.getString()) !== expectedText) return { ok: false, reason: 'moved' };
+  const um = model.getUndoManager();
+  let inCtx = false;
+  try { um.enterUndoContext('Remove Citation Mark'); inCtx = true; } catch (e) { /* unsupported */ }
+  try {
+    clearCharStyle(cur);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, reason: 'clear-failed', detail: errInfo(e) };
   } finally {
     if (inCtx) um.leaveUndoContext();
   }
@@ -453,7 +614,7 @@ function remoteInsertTable(C, paragraphs) {
 
 // ---- public API ------------------------------------------------------------------------
 
-export const readState = ({ withPages = false } = {}) => call(remoteReadState, !!withPages);
+export const readState = ({ withPages = false, scan = false } = {}) => call(remoteReadState, !!withPages, !!scan);
 export const markSelection = (name) => call(remoteMarkSelection, name);
 export const writeData = (json) => call(remoteWriteData, json);
 export const removeMarkBookmark = (name) => call(remoteRemoveMarkBookmark, name);
@@ -464,3 +625,5 @@ export const insertTable = (paragraphs) => call(remoteInsertTable, paragraphs);
 export const undoDepth = () => call(remoteUndoDepth);
 export const undoLast = (expectedTitle, expectedDepth) => call(remoteUndoLast, String(expectedTitle), expectedDepth);
 export const readCursorMark = () => call(remoteReadCursorMark);
+export const markRange = (paraIndex, start, length, expectedText, name) => call(remoteMarkRange, paraIndex, start, length, String(expectedText), name);
+export const clearRangeStyle = (paraIndex, start, length, expectedText) => call(remoteClearRangeStyle, paraIndex, start, length, String(expectedText));

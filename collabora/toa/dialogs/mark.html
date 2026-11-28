@@ -69,7 +69,12 @@
   }
   $('based').onchange = () => { fill(currentDef()); sync(); };
   $('long').oninput = $('short').oninput = sync;
-  fill(null); sync();
+  fill(null);
+  if (input.preselectDefId) {
+    const i = defs.findIndex((d) => d.defId === input.preselectDefId);
+    if (i >= 0) { $('based').value = String(i); fill(defs[i]); }
+  }
+  sync();
   $('ok').onclick = () => { if (canOk(state())) cool.dialog.close(buildResult(state())); };
   $('cancel').onclick = () => cool.dialog.cancel();
 </script>

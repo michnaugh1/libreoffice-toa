@@ -47,3 +47,12 @@ test('driftItems builds items with fixes', () => {
   assert.equal(items[3].text, '(unknown citation)');
   assert.equal(new Set(items.map((i) => i.key)).size, 4);
 });
+
+test('driftItems labels unmarked runs and offers Link/Unmark', () => {
+  const c = { copies: [], orphans: [], stale: [], unmarked: [{ paraIndex: 3, start: 4, length: 5, text: 'Brown' }] };
+  const [it] = driftItems(c, { citation_defs: {} });
+  assert.equal(it.kind, 'unmarked');
+  assert.equal(it.label, 'Highlighted but not in the TOA: “Brown”');
+  assert.deepEqual(it.fixes.map((f) => f.id), ['link', 'unmark']);
+  assert.equal(it.key, 'unmarked:3:4');
+});

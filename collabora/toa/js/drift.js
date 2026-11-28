@@ -4,7 +4,7 @@ import { orderCategories } from './toa-layout.js';
 
 const COPY_RE = /^TOA_([0-9a-f]{32})(.+)$/s;
 
-export function classifyBookmarks(data, bookmarks) {
+export function classifyBookmarks(data, bookmarks, unmarked = []) {
   const linked = [];
   const copies = [];
   const orphans = [];
@@ -37,11 +37,11 @@ export function classifyBookmarks(data, bookmarks) {
   const stale = Object.entries(marks)
     .filter(([markId]) => !live.has(markId))
     .map(([markId, defId]) => ({ markId, defId }));
-  return { linked, copies, orphans, stale };
+  return { linked, copies, orphans, stale, unmarked: Array.isArray(unmarked) ? unmarked : [] };
 }
 
 export function driftCount(c) {
-  return c.copies.length + c.orphans.length + c.stale.length;
+  return c.copies.length + c.orphans.length + c.stale.length + (c.unmarked ? c.unmarked.length : 0);
 }
 
 const byPage = (a, b) => {
@@ -75,4 +75,10 @@ export function panelGroups(data, linked, filterText) {
       return x < y ? -1 : x > y ? 1 : 0;
     }),
   }));
+}
+
+// The one definition whose linked marks' text equals `text` exactly (case-sensitive), else null.
+export function matchDefForText(linked, text) {
+  const ids = new Set(linked.filter((l) => l.text === text).map((l) => l.defId));
+  return ids.size === 1 ? [...ids][0] : null;
 }

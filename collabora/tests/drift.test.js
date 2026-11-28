@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { emptyData } from '../toa/js/model.js';
-import { classifyBookmarks, driftCount, panelGroups } from '../toa/js/drift.js';
+import { classifyBookmarks, driftCount, panelGroups, matchDefForText } from '../toa/js/drift.js';
 
 const A = 'a'.repeat(32);
 const B = 'b'.repeat(32);
@@ -126,4 +126,22 @@ test('panelGroups orders categories and filters case-insensitively', () => {
   assert.deepEqual(f.map((g) => [g.category, g.defs.map((x) => x.defId)]), [['Cases', ['c1']]]);
   const g = panelGroups(d, linked, 'ADAMS');
   assert.deepEqual(g.map((x) => x.defs.map((y) => y.defId)), [['c2']]);
+});
+
+test('unmarked runs are carried through and counted', () => {
+  const um = [{ paraIndex: 2, start: 5, length: 7, text: 'Brown v' }];
+  const r = classifyBookmarks(sample(), [], um);
+  assert.deepEqual(r.unmarked, um);
+  assert.equal(driftCount({ ...r, stale: [], copies: [], orphans: [] }), 1);
+  assert.deepEqual(classifyBookmarks(sample(), []).unmarked, []);
+});
+
+test('matchDefForText needs exactly one def with exact-text marks', () => {
+  const linked = [
+    { defId: 'a', text: 'Brown' }, { defId: 'a', text: 'Brown' },
+    { defId: 'b', text: 'brown' }, { defId: 'c', text: 'Brown' },
+  ];
+  assert.equal(matchDefForText(linked, 'brown'), 'b');
+  assert.equal(matchDefForText(linked, 'Brown'), null); // a and c both match
+  assert.equal(matchDefForText(linked, 'Nope'), null);
 });

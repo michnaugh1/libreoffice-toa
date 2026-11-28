@@ -1,9 +1,9 @@
 // Persistent TOA panel: state, refresh cycle, wiring. Later tasks add command handlers here.
-import { readState, jumpToMark, markSelection, removeMarkBookmark, renameBookmark, writeData, setHighlight, insertTable, undoLast, undoDepth, readCursorMark } from './uno-ops.js';
+import { readState, jumpToMark, markSelection, removeMarkBookmark, renameBookmark, markRange, clearRangeStyle, writeData, setHighlight, insertTable, undoLast, undoDepth, readCursorMark } from './uno-ops.js';
 import { buildTableParagraphs } from './toa-layout.js';
 import { parseToaData, serializeToaData, DEFAULT_PASSIM_THRESHOLD, newId, bookmarkName, newDef, editDef, addMark, removeMark, allCategories } from './model.js';
 import { openDialog } from './dialog-io.js';
-import { classifyBookmarks, driftCount, panelGroups } from './drift.js';
+import { classifyBookmarks, driftCount, panelGroups, matchDefForText } from './drift.js';
 import { debounce, parseErrorStatus, truncate, unwrapDialogResult, validateMarkResult, otherMarksCount, removeMessage, hintVisible, toggleLabel, createReadGate, WORD_SAVE_HINT, parseThreshold, pagesByMarkId, driftWarning, builtMessage, DUPLICATE_TABLE_MESSAGE, NO_MARKS_STATUS, NO_PAGES_STATUS, createUndoStack, undoButtonState, undoRefusedMessage, undidMessage, undoDataFailedMessage, canUndo, shouldPoll, pollAction } from './panel-util.js';
 import { renderList, renderAttention, renderCursor } from './panel-view.js';
 import { addCategory, usageCounts, driftItems } from './categories.js';
@@ -88,6 +88,7 @@ function render() {
   renderCursor($('cursor-row'), $('cursor-label'), cursorText());
   renderHighlights();
   syncButtons();
+  renderDiag();
 }
 
 // Pages are only computed on demand (it moves the view cursor); reuse the last known
@@ -101,13 +102,19 @@ function mergePages(rs, withPages) {
 }
 
 let seq = 0;
+let lastScanAt = 0;
+let lastUnmarked = [];
+const SCAN_EVERY_MS = 5000;
 export async function refresh({ withPages = false, quiet = false } = {}) {
   const mine = ++seq;
   const ticket = readGate.start();
   if (!quiet) renderCursor($('cursor-row'), $('cursor-label'), ''); // never show a stale label while reading
   let rs;
+  let scan = false;
   try {
-    rs = await readState({ withPages });
+    // Full refreshes always scan for unmarked styled text; quiet (selection-driven) ones at most every 5 s.
+    scan = !quiet || Date.now() - lastScanAt > SCAN_EVERY_MS;
+    rs = await readState({ withPages, scan });
   } catch (e) {
     if (mine !== seq) return;
     if (quiet) {
@@ -117,12 +124,13 @@ export async function refresh({ withPages = false, quiet = false } = {}) {
   }
   if (mine !== seq) return; // a newer refresh superseded this one
   mergePages(rs, withPages);
+  if (Array.isArray(rs.unmarked)) { lastUnmarked = rs.unmarked; lastScanAt = Date.now(); } else rs.unmarked = lastUnmarked;
   const { data, error } = parseToaData(rs.toaDataRaw);
   state.readState = rs;
   if (readGate.accept(ticket)) state.cursorMarkName = rs.cursorMarkName || null;
   state.parseError = error;
   state.data = error ? null : data;
-  state.classified = error ? null : classifyBookmarks(data, rs.bookmarks);
+  state.classified = error ? null : classifyBookmarks(data, rs.bookmarks, rs.unmarked);
   if (!quiet && !error && $('status').className === 'error') setStatus('');
   render();
   return true;
@@ -131,8 +139,8 @@ export async function refresh({ withPages = false, quiet = false } = {}) {
 const errText = (e) => (e && e.message ? e.message : String(e));
 
 // Fresh, parsed state straight from the document (never the cached panel state).
-async function freshData() {
-  const rs = await readState({ withPages: false });
+async function freshData(scan = false) {
+  const rs = await readState({ withPages: false, scan });
   const { data, error } = parseToaData(rs.toaDataRaw);
   return { rs, data, error };
 }
@@ -294,9 +302,9 @@ async function toggleHighlights() {
 }
 
 async function buildTable() {
-  const f = await freshData();
+  const f = await freshData(true);
   if (f.error) { setStatus(parseErrorStatus(f.error), 'error'); return; }
-  const c = classifyBookmarks(f.data, f.rs.bookmarks);
+  const c = classifyBookmarks(f.data, f.rs.bookmarks, f.rs.unmarked);
   if (c.linked.length === 0) { setStatus(NO_MARKS_STATUS, 'error'); return; }
   const confirmDlg = (title, message, okLabel) => runDialog({ title, message, okLabel },
     { title, width: 380, height: 340 }, 'confirm');
@@ -409,6 +417,7 @@ async function attachMark({ name, markId, renameFirst, res }) {
 }
 
 async function fixDrift(item, fixId) {
+  if (item.kind === 'unmarked') { await fixUnmarked(item, fixId); return; }
   const found = await findDrift(item.kind, item.kind === 'stale' ? item.ref.markId : item.ref.name);
   if (!found) return;
   const { data, item: cur } = found;
@@ -458,6 +467,75 @@ async function fixDrift(item, fixId) {
   }
 }
 
+// Unmarked (styled but no bookmark) runs: re-scan right before acting and re-find by paragraph + text.
+async function findUnmarked(ref) {
+  const f = await freshData(true);
+  if (f.error) { setStatus(parseErrorStatus(f.error), 'error'); return null; }
+  const c = classifyBookmarks(f.data, f.rs.bookmarks, f.rs.unmarked);
+  const run = c.unmarked.find((u) => u.paraIndex === ref.paraIndex && u.text === ref.text);
+  if (!run) { setStatus(NO_LONGER); await refresh(); return null; }
+  return { data: f.data, run, raw: f.rs.toaDataRaw, linked: c.linked };
+}
+
+async function fixUnmarked(item, fixId) {
+  const found = await findUnmarked(item.ref);
+  if (!found) return;
+  const { data, run, linked } = found;
+  const movedMsg = 'The text moved while working; nothing was changed. Try again.';
+  if (fixId === 'link') {
+    const pre = matchDefForText(linked, run.text);
+    const res = await runDialog({ mode: 'mark', selectedText: run.text, categories: allCategories(data), preselectDefId: pre,
+      defs: Object.entries(data.citation_defs).map(([defId, d]) => ({ defId, ...d })) },
+      { title: 'Link Highlighted Text', width: 420, height: 380 });
+    if (!res) return;
+    if (!validateMarkResult(res)) { setStatus('Invalid citation fields; nothing was changed.', 'error'); return; }
+    const again = await findUnmarked(item.ref);
+    if (!again) return;
+    const r = again.run;
+    const id = newId();
+    const before = again.raw;
+    const m = await markRange(r.paraIndex, r.start, r.length, r.text, bookmarkName(id));
+    if (!m || !m.ok) {
+      setStatus(m && m.reason === 'moved' ? movedMsg : `Could not mark: ${(m && (m.detail || m.reason)) || 'unknown'}`, 'error');
+      await refresh();
+      return;
+    }
+    try {
+      const g = await freshData();
+      if (g.error) throw new Error(g.error);
+      let defId = res.def_id;
+      if (defId) {
+        if (!has(g.data.citation_defs, defId)) throw new Error('that citation no longer exists');
+      } else defId = newDef(g.data, res);
+      addMark(g.data, id, defId);
+      await writeData(serializeToaData(g.data));
+      await pushUndo(`Link “${truncate(g.data.citation_defs[defId].short_form, 30)}”`, 'Mark Citation', before);
+      await refresh();
+      setStatus(`Linked to "${g.data.citation_defs[defId].short_form}".`);
+    } catch (e) {
+      await refresh();
+      setStatus(`The text was marked but the citation data couldn't be saved (${errText(e)}). It will show as an unlinked mark.`, 'error');
+    }
+  } else if (fixId === 'unmark') {
+    const ok = await runDialog({ title: 'Unmark', okLabel: 'Unmark',
+      message: `Remove the citation highlight from:\n\n“${truncate(run.text, 80)}”\n\nThe text stays in the document.` },
+      { title: 'Unmark', width: 380, height: 300 }, 'confirm');
+    if (ok !== true) return;
+    const again = await findUnmarked(item.ref);
+    if (!again) return;
+    const r = again.run;
+    const c = await clearRangeStyle(r.paraIndex, r.start, r.length, r.text);
+    if (!c || !c.ok) {
+      setStatus(c && c.reason === 'moved' ? movedMsg : `Could not unmark: ${(c && (c.detail || c.reason)) || 'unknown'}`, 'error');
+      await refresh();
+      return;
+    }
+    await pushUndo('Unmark', 'Remove Citation Mark', again.raw);
+    await refresh();
+    setStatus('Removed the highlight.');
+  }
+}
+
 // Fresh read at click time: the linked mark under the cursor right now, or null.
 async function cursorLinkedNow() {
   const f = await freshData();
@@ -495,7 +573,9 @@ const handlers = {
 // TEMPORARY diagnostic counters (Task 11 removes them).
 const diagCount = { events: 0, polls: 0 };
 function renderDiag() {
-  $('cursor-diag').textContent = `events: ${diagCount.events} · polls: ${diagCount.polls} · last: ${cursorText() || 'none'}`;
+  const c = state.classified;
+  const drift = c ? `${c.copies.length}/${c.orphans.length}/${c.stale.length}/${(c.unmarked || []).length}` : '-';
+  $('cursor-diag').textContent = `events: ${diagCount.events} · polls: ${diagCount.polls} · last: ${cursorText() || 'none'} · drift c/o/s/u: ${drift}`;
 }
 
 // Fallback for a selection listener that never fires: cheap poll of just the cursor's mark name.

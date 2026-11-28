@@ -52,5 +52,11 @@ export function driftItems(classified, data) {
       text: def ? truncate(def.short_form, 50) : '(unknown citation)', ref: s,
       fixes: [{ id: 'clear', label: 'Clear', danger: true }] });
   }
+  for (const u of classified.unmarked || []) {
+    const title = 'Highlighted but not in the TOA:';
+    const text = `“${truncate(u.text, 50)}”`;
+    items.push({ key: `unmarked:${u.paraIndex}:${u.start}`, kind: 'unmarked', title, text, label: `${title} ${text}`, ref: u,
+      fixes: [{ id: 'link', label: 'Link' }, { id: 'unmark', label: 'Unmark', danger: true }] });
+  }
   return items;
 }

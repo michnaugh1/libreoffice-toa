@@ -107,11 +107,26 @@ function remoteReadState(C, withPages) {
 }
 
 function remoteMarkSelection(C, name) {
+  const errInfo = (e) => {
+    const m = (e && (e.Message || e.message)) || '';
+    let t = (e && (e.name || (e.constructor && e.constructor.name))) || '';
+    if (!t || t === 'Object') { try { t = Object.keys(e || {}).join(',') ? '{' + Object.keys(e).join(',') + '}' : ''; } catch (x) { t = ''; } }
+    return (t ? t + ' ' : '') + (m || String(e));
+  };
+  const step = (label, fn) => { try { return fn(); } catch (e) { throw new Error(label + ': ' + errInfo(e)); } };
+  // Returns the method that worked; throws naming each attempt's failure.
+  const clearCharStyle = (cur) => {
+    const errs = [];
+    try { cur.setPropertyToDefault('CharStyleName'); return 'setPropertyToDefault'; } catch (e) { errs.push('setPropertyToDefault: ' + errInfo(e)); }
+    try { cur.setPropertyValue('CharStyleName', 'Standard'); return "'Standard'"; } catch (e) { errs.push("'Standard': " + errInfo(e)); }
+    try { cur.setPropertyValue('CharStyleName', ''); return "''"; } catch (e) { errs.push("'': " + errInfo(e)); }
+    throw new Error('clear style failed (' + errs.join('; ') + ')');
+  };
   const desktop = uno.idl.com.sun.star.frame.Desktop.create(uno.componentContext);
   const ctrl = desktop.getCurrentFrame().getController();
   const model = ctrl.getModel();
   const text = model.getText();
-  const msg = (e) => String((e && (e.Message || e.message)) || e);
+  const msg = (e) => (e && e.message && !e.Message) ? e.message : errInfo(e);
 
   let range = null;
   let selText = '';
@@ -130,18 +145,22 @@ function remoteMarkSelection(C, name) {
   try {
     let styleApplied = false;
     try {
-      const styles = model.getStyleFamilies().getByName('CharacterStyles');
-      if (!styles.hasByName(C.STYLE)) {
-        styles.insertByName(C.STYLE, model.createInstance('com.sun.star.style.CharacterStyle'));
-        styles.getByName(C.STYLE).setPropertyValue('CharHighlight', C.HL_ON);
-      }
-      range.setPropertyValue('CharStyleName', C.STYLE);
+      step('ensure style', () => {
+        const styles = model.getStyleFamilies().getByName('CharacterStyles');
+        if (!styles.hasByName(C.STYLE)) {
+          styles.insertByName(C.STYLE, model.createInstance('com.sun.star.style.CharacterStyle'));
+          styles.getByName(C.STYLE).setPropertyValue('CharHighlight', C.HL_ON);
+        }
+      });
+      step('apply style', () => range.setPropertyValue('CharStyleName', C.STYLE));
       styleApplied = true;
-      const bm = model.createInstance('com.sun.star.text.Bookmark');
-      bm.setName(name);
-      text.insertTextContent(range, bm, true);
+      step('insert bookmark', () => {
+        const bm = model.createInstance('com.sun.star.text.Bookmark');
+        bm.setName(name);
+        text.insertTextContent(range, bm, true);
+      });
     } catch (e) {
-      if (styleApplied) { try { range.setPropertyValue('CharStyleName', ''); } catch (x) { /* ignore */ } }
+      if (styleApplied) { try { clearCharStyle(range); } catch (x) { /* best effort rollback */ } }
       return { ok: false, reason: 'insert-failed', detail: msg(e) };
     }
     return { ok: true, text: selText };
@@ -151,6 +170,13 @@ function remoteMarkSelection(C, name) {
 }
 
 function remoteWriteData(C, json) {
+  const errInfo = (e) => {
+    const m = (e && (e.Message || e.message)) || '';
+    let t = (e && (e.name || (e.constructor && e.constructor.name))) || '';
+    if (!t || t === 'Object') { try { t = Object.keys(e || {}).join(',') ? '{' + Object.keys(e).join(',') + '}' : ''; } catch (x) { t = ''; } }
+    return (t ? t + ' ' : '') + (m || String(e));
+  };
+  const step = (label, fn) => { try { return fn(); } catch (e) { throw new Error(label + ': ' + errInfo(e)); } };
   const desktop = uno.idl.com.sun.star.frame.Desktop.create(uno.componentContext);
   const model = desktop.getCurrentFrame().getController().getModel();
   const props = model.getDocumentProperties().getUserDefinedProperties();
@@ -160,14 +186,29 @@ function remoteWriteData(C, json) {
   try {
     let exists = false;
     try { props.getPropertyValue(C.PROP_KEY); exists = true; } catch (e) { exists = false; }
-    if (exists) props.setPropertyValue(C.PROP_KEY, json);
-    else props.addProperty(C.PROP_KEY, C.PROP_REMOVEABLE, json);
+    if (exists) step('write data', () => props.setPropertyValue(C.PROP_KEY, json));
+    else step('add data property', () => props.addProperty(C.PROP_KEY, C.PROP_REMOVEABLE, json));
   } finally {
     if (inCtx) um.leaveUndoContext();
   }
 }
 
 function remoteRemoveMarkBookmark(C, name) {
+  const errInfo = (e) => {
+    const m = (e && (e.Message || e.message)) || '';
+    let t = (e && (e.name || (e.constructor && e.constructor.name))) || '';
+    if (!t || t === 'Object') { try { t = Object.keys(e || {}).join(',') ? '{' + Object.keys(e).join(',') + '}' : ''; } catch (x) { t = ''; } }
+    return (t ? t + ' ' : '') + (m || String(e));
+  };
+  const step = (label, fn) => { try { return fn(); } catch (e) { throw new Error(label + ': ' + errInfo(e)); } };
+  // Returns the method that worked; throws naming each attempt's failure.
+  const clearCharStyle = (cur) => {
+    const errs = [];
+    try { cur.setPropertyToDefault('CharStyleName'); return 'setPropertyToDefault'; } catch (e) { errs.push('setPropertyToDefault: ' + errInfo(e)); }
+    try { cur.setPropertyValue('CharStyleName', 'Standard'); return "'Standard'"; } catch (e) { errs.push("'Standard': " + errInfo(e)); }
+    try { cur.setPropertyValue('CharStyleName', ''); return "''"; } catch (e) { errs.push("'': " + errInfo(e)); }
+    throw new Error('clear style failed (' + errs.join('; ') + ')');
+  };
   const desktop = uno.idl.com.sun.star.frame.Desktop.create(uno.componentContext);
   const model = desktop.getCurrentFrame().getController().getModel();
   const text = model.getText();
@@ -177,10 +218,10 @@ function remoteRemoveMarkBookmark(C, name) {
   let inCtx = false;
   try { um.enterUndoContext('Remove Citation Mark'); inCtx = true; } catch (e) { /* unsupported */ }
   try {
-    const bm = bms.getByName(name);
-    const cur = text.createTextCursorByRange(bm.getAnchor());
-    cur.setPropertyValue('CharStyleName', '');
-    text.removeTextContent(bm);
+    const bm = step('find bookmark', () => bms.getByName(name));
+    const cur = step('anchor cursor', () => text.createTextCursorByRange(bm.getAnchor()));
+    try { clearCharStyle(cur); } catch (e) { throw new Error('clear style: ' + e.message); }
+    step('remove bookmark', () => text.removeTextContent(bm));
     return true;
   } finally {
     if (inCtx) um.leaveUndoContext();
@@ -188,6 +229,13 @@ function remoteRemoveMarkBookmark(C, name) {
 }
 
 function remoteRenameBookmark(C, oldName, newName) {
+  const errInfo = (e) => {
+    const m = (e && (e.Message || e.message)) || '';
+    let t = (e && (e.name || (e.constructor && e.constructor.name))) || '';
+    if (!t || t === 'Object') { try { t = Object.keys(e || {}).join(',') ? '{' + Object.keys(e).join(',') + '}' : ''; } catch (x) { t = ''; } }
+    return (t ? t + ' ' : '') + (m || String(e));
+  };
+  const step = (label, fn) => { try { return fn(); } catch (e) { throw new Error(label + ': ' + errInfo(e)); } };
   const desktop = uno.idl.com.sun.star.frame.Desktop.create(uno.componentContext);
   const model = desktop.getCurrentFrame().getController().getModel();
   const text = model.getText();
@@ -197,18 +245,20 @@ function remoteRenameBookmark(C, oldName, newName) {
   let inCtx = false;
   try { um.enterUndoContext('Rename Citation Mark'); inCtx = true; } catch (e) { /* unsupported */ }
   try {
-    const bm = bms.getByName(oldName);
+    const bm = step('find bookmark', () => bms.getByName(oldName));
     try {
       bm.setName(newName);
       return { ok: bms.hasByName(newName) && !bms.hasByName(oldName), method: 'setName' };
     } catch (e) {
       // Fallback: remove and re-insert over the same anchor.
-      const anchor = bm.getAnchor();
-      const cur = text.createTextCursorByRange(anchor);
-      text.removeTextContent(bm);
-      const nb = model.createInstance('com.sun.star.text.Bookmark');
-      nb.setName(newName);
-      text.insertTextContent(cur, nb, true);
+      const anchor = step('rename anchor', () => bm.getAnchor());
+      const cur = step('rename cursor', () => text.createTextCursorByRange(anchor));
+      step('rename remove old', () => text.removeTextContent(bm));
+      step('rename insert new', () => {
+        const nb = model.createInstance('com.sun.star.text.Bookmark');
+        nb.setName(newName);
+        text.insertTextContent(cur, nb, true);
+      });
       return { ok: bms.hasByName(newName), method: 'reinsert' };
     }
   } finally {
@@ -242,6 +292,21 @@ function remoteJumpToMark(C, name) {
 }
 
 function remoteInsertTable(C, paragraphs) {
+  const errInfo = (e) => {
+    const m = (e && (e.Message || e.message)) || '';
+    let t = (e && (e.name || (e.constructor && e.constructor.name))) || '';
+    if (!t || t === 'Object') { try { t = Object.keys(e || {}).join(',') ? '{' + Object.keys(e).join(',') + '}' : ''; } catch (x) { t = ''; } }
+    return (t ? t + ' ' : '') + (m || String(e));
+  };
+  const step = (label, fn) => { try { return fn(); } catch (e) { throw new Error(label + ': ' + errInfo(e)); } };
+  // Returns the method that worked; throws naming each attempt's failure.
+  const clearCharStyle = (cur) => {
+    const errs = [];
+    try { cur.setPropertyToDefault('CharStyleName'); return 'setPropertyToDefault'; } catch (e) { errs.push('setPropertyToDefault: ' + errInfo(e)); }
+    try { cur.setPropertyValue('CharStyleName', 'Standard'); return "'Standard'"; } catch (e) { errs.push("'Standard': " + errInfo(e)); }
+    try { cur.setPropertyValue('CharStyleName', ''); return "''"; } catch (e) { errs.push("'': " + errInfo(e)); }
+    throw new Error('clear style failed (' + errs.join('; ') + ')');
+  };
   const desktop = uno.idl.com.sun.star.frame.Desktop.create(uno.componentContext);
   const ctrl = desktop.getCurrentFrame().getController();
   const model = ctrl.getModel();
@@ -288,7 +353,7 @@ function remoteInsertTable(C, paragraphs) {
     const cursor = text.createTextCursorByRange(insertRange);
     for (const p of paragraphs) {
       const kind = p.kind;
-      best(cursor, 'CharStyleName', '');
+      try { clearCharStyle(cursor); } catch (e) { /* best effort, like desktop _set */ }
       best(cursor, 'CharHighlight', C.HL_OFF);
       best(cursor, 'CharWeight', (kind === 'title' || kind === 'heading') ? BOLD : NORMAL);
       best(cursor, 'CharUnderline', kind === 'heading' ? 1 : 0);

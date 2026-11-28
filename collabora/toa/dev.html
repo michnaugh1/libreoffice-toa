@@ -59,7 +59,7 @@
   $('b2').onclick = () => run('readState+pages', () => ops.readState({ withPages: true }).then(autofill));
   $('b3').onclick = () => run('markSelection', () => ops.markSelection(nm()));
   $('b4').onclick = () => run('writeData', () => ops.writeData(JSON.stringify({ version: 2, devProbe: Date.now() })));
-  $('b5').onclick = () => run('removeMarkBookmark', () => ops.removeMarkBookmark(nm()));
+  $('b5').onclick = () => run('removeMarkBookmark', () => ops.removeMarkBookmark(nm()).then((r) => (r ? 'removed (style cleared + bookmark removed)' : 'not removed: bookmark not found'), (e) => { throw new Error('step failed -> ' + ((e && e.message) || e)); }));
   $('b6').onclick = () => run('renameBookmark', () => ops.renameBookmark(nm(), $('newname').value.trim()));
   $('b7').onclick = () => run('setHighlight(false)', () => ops.setHighlight(false));
   $('b8').onclick = () => run('setHighlight(true)', () => ops.setHighlight(true));

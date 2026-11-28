@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Deploy the TOA Collabora extension to the NUC. Usage: collabora/deploy.sh
-# Order matters: files into v<ver>/ -> prune -> restart + healthy -> v<ver>/panel.html 200 ->
-# ONLY THEN write version.json / ver.js (what the permanent loader reads), so the loader never
-# points at a folder Collabora is not serving yet.
+# Order: tests -> v<ver>/ rsync (+touch) -> prune -> write root files incl. version.json/ver.js ->
+# restart -> healthy -> verify over HTTPS. Collabora serves extension files from memory as of
+# container start, so the root files written here only take effect at the restart (no exposure gap).
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"   # .../collabora
@@ -38,9 +38,13 @@ rsync -a --delete -e "$RSH" --exclude=/index.html --exclude=/manifest.json --exc
   "$HERE/toa/" "$HOST:${REMOTE_DIR}v$VER/"
 # rsync -a copies the source dir's mtime; make the new dir the newest.
 "${SSH[@]}" "$HOST" "touch ${REMOTE_DIR}v$VER"
-rsync -a -e "$RSH" "$HERE/toa/index.html" "$HERE/toa/manifest.json" "$HERE/toa/icon.png" "$HOST:$REMOTE_DIR"
 # Prune: never the version just deployed; keep it plus the 2 newest others (3 total) by mtime.
 "${SSH[@]}" "$HOST" "cd $REMOTE_DIR && ls -dt v*/ 2>/dev/null | grep -vx 'v$VER/' | tail -n +3 | xargs -r rm -rf --"
+
+echo "== write root files (loader, manifest, icon, version.json, ver.js)"
+printf '{"v":"%s"}\n' "$VER" > "$TMPV/version.json"
+printf 'window.TOA_VERSION="%s";\n' "$VER" > "$TMPV/ver.js"
+rsync -a -e "$RSH" "$HERE/toa/index.html" "$HERE/toa/manifest.json" "$HERE/toa/icon.png" "$TMPV/version.json" "$TMPV/ver.js" "$HOST:$REMOTE_DIR"
 
 echo "== restart $CONTAINER"
 "${SSH[@]}" "$HOST" "docker restart $CONTAINER" >/dev/null
@@ -62,11 +66,6 @@ for p in index.html "v$VER/panel.html" "v$VER/js/panel.js" "v$VER/dialogs/confir
   echo "$code  $p"
   [[ "$code" == "200" ]] || { echo "FAIL: $p HTTP $code" >&2; exit 1; }
 done
-
-echo "== publish version (version.json + ver.js, last)"
-printf '{"v":"%s"}\n' "$VER" > "$TMPV/version.json"
-printf 'window.TOA_VERSION="%s";\n' "$VER" > "$TMPV/ver.js"
-rsync -a -e "$RSH" "$TMPV/version.json" "$TMPV/ver.js" "$HOST:$REMOTE_DIR"
 
 vbody="$(curl -sS --max-time 15 "$BASE""version.json?t=$(date +%s)" 2>/dev/null || true)"
 echo "version.json: $vbody"
